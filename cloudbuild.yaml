@@ -1,0 +1,45 @@
+# Cloud Build: construye y despliega API y web en Cloud Run (RNF23, RNFG01).
+# Uso: gcloud builds submit --substitutions=_REGION=us-central1,_ENV=dev
+substitutions:
+  _REGION: us-central1
+  _ENV: dev
+  _REPO: ica-bienestar
+steps:
+  - id: api-image
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:$SHORT_SHA', 'backend']
+  - id: web-image
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/web:$SHORT_SHA', 'frontend']
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api']
+  - id: push-web
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/web']
+  - id: deploy-api
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ica-api-${_ENV}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:$SHORT_SHA
+      - --region=${_REGION}
+      - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:ica-${_ENV}
+      - --set-env-vars=NODE_ENV=production,DB_TYPE=postgres,DB_HOST=/cloudsql/$PROJECT_ID:${_REGION}:ica-${_ENV},DB_NAME=ica_bienestar,DB_USER=ica,UPLOAD_DIR=/mnt/evidencias
+      - --set-secrets=DB_PASSWORD=ica-db-password:latest,JWT_SECRET=ica-jwt-secret:latest,GEMINI_API_KEY=ica-gemini-key:latest
+      - --add-volume=name=evidencias,type=cloud-storage,bucket=$PROJECT_ID-ica-evidencias-${_ENV}
+      - --add-volume-mount=volume=evidencias,mount-path=/mnt/evidencias
+  - id: deploy-web
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        API=$(gcloud run services describe ica-api-${_ENV} --region=${_REGION} --format='value(status.url)')
+        gcloud run deploy ica-web-${_ENV} --region=${_REGION} --allow-unauthenticated \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/web:$SHORT_SHA \
+          --set-env-vars=API_URL=$API
+options:
+  logging: CLOUD_LOGGING_ONLY
