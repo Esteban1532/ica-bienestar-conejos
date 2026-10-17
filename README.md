@@ -18,9 +18,10 @@ Proyecto académico basado en el documento *Requerimientos funcionales Aplicaci�
 
 | Documento | Contenido |
 |---|---|
+| [docs/00-guia-del-proyecto.md](docs/00-guia-del-proyecto.md) | **Empieza aquí:** cómo abrir, ejecutar y cómo se construyó |
 | [docs/01-arquitectura.md](docs/01-arquitectura.md) | Arquitectura, despliegue en GCP, organización del código, seguridad |
 | [docs/02-uml.md](docs/02-uml.md) | Casos de uso, clases, estados, secuencia, actividades y componentes |
-| [docs/03-base-de-datos.md](docs/03-base-de-datos.md) | Modelo entidad-relación, decisiones y reglas de cálculo · [schema.sql](docs/db/schema.sql) |
+| [docs/03-base-de-datos.md](docs/03-base-de-datos.md) | Modelo entidad-relación, decisiones y reglas de cálculo · [schema.sql](docs/db/schema.sql) · [consultas.sql](docs/db/consultas.sql) |
 | [docs/04-interfaz.md](docs/04-interfaz.md) | Mapa de navegación y diseño de pantallas |
 | [docs/05-trazabilidad.md](docs/05-trazabilidad.md) | Matriz requerimiento → código |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Flujo de trabajo con Git |
