@@ -24,6 +24,7 @@ Proyecto académico basado en el documento *Requerimientos funcionales Aplicaci�
 | [docs/03-base-de-datos.md](docs/03-base-de-datos.md) | Modelo entidad-relación, decisiones y reglas de cálculo · [schema.sql](docs/db/schema.sql) · [consultas.sql](docs/db/consultas.sql) |
 | [docs/04-interfaz.md](docs/04-interfaz.md) | Mapa de navegación y diseño de pantallas |
 | [docs/05-trazabilidad.md](docs/05-trazabilidad.md) | Matriz requerimiento → código |
+| [Documento de requerimientos diligenciado](docs/Requerimientos%20Aplicacion%20ICA%20-%20Cumplimiento%20Conejos.docx) | Documento del curso con el estado de cada requerimiento ([PDF](docs/Requerimientos%20Aplicacion%20ICA%20-%20Cumplimiento%20Conejos.pdf)) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Flujo de trabajo con Git |
 
 ## Ejecución local
