@@ -1,9 +1,10 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { UsuarioActual } from '../../common/decorators';
-import { OrigenRecomendacion, Prioridad, RolCodigo } from '../../common/enums';
+import { EstadoEvaluacion, EstadoRevision, OrigenRecomendacion, Prioridad, RolCodigo } from '../../common/enums';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { Pregunta } from '../checklists/pregunta.entity';
 import { Evaluacion } from '../evaluaciones/evaluacion.entity';
 import { AccionMejora } from './accion-mejora.entity';
 import { IaService, RecomendacionIa } from './ia.service';
@@ -18,12 +19,23 @@ export class RecomendacionesService {
     @InjectRepository(Recomendacion) private readonly repo: Repository<Recomendacion>,
     @InjectRepository(AccionMejora) private readonly acciones: Repository<AccionMejora>,
     @InjectRepository(Evaluacion) private readonly evaluaciones: Repository<Evaluacion>,
+    @InjectRepository(Pregunta) private readonly preguntas: Repository<Pregunta>,
     private readonly ia: IaService,
     private readonly auditoria: AuditoriaService,
   ) {}
 
-  listar(evaluacionId: number) {
-    return this.repo.find({ where: { evaluacion: { id: evaluacionId } }, order: { prioridad: 'ASC', id: 'ASC' } });
+  /** Diagnóstico del servicio de IA: modelos configurados y modelos que la clave puede usar. */
+  estadoIa() {
+    return this.ia.modelosDisponibles();
+  }
+
+  /** Recomendaciones visibles (las descartadas y las no respaldadas se conservan solo para las estadísticas). */
+  async listar(evaluacionId: number, user?: UsuarioActual) {
+    if (user) await this.verificarLectura(evaluacionId, user);
+    return this.repo.find({
+      where: { evaluacion: { id: evaluacionId }, estadoRevision: Not(In([EstadoRevision.DESCARTADA, EstadoRevision.NO_RESPALDADA])) },
+      order: { prioridad: 'ASC', id: 'ASC' },
+    });
   }
 
   /**
@@ -31,29 +43,46 @@ export class RecomendacionesService {
    * recomendaciones base parametrizadas en cada pregunta incumplida.
    * Conserva las recomendaciones manuales o ya revisadas por el evaluador.
    */
-  async generar(evaluacionId: number) {
+  async generar(evaluacionId: number, user?: UsuarioActual) {
+    if (user) await this.verificarAcceso(evaluacionId, user);
     const ev = await this.evaluaciones.findOneBy({ id: evaluacionId });
     if (!ev?.diagnostico) throw new NotFoundException('La evaluación aún no tiene diagnóstico');
+    await this.completarNumerales(ev);
 
     const deIa = await this.ia.recomendar(ev);
     const origen = deIa ? OrigenRecomendacion.IA : OrigenRecomendacion.REGLAS;
     const generadas = deIa ?? this.porReglas(ev);
 
+    // Se reemplazan solo las automáticas que el evaluador no ha revisado (pendientes y no respaldadas).
     await this.repo.delete({
       evaluacion: { id: evaluacionId },
       origen: In([OrigenRecomendacion.IA, OrigenRecomendacion.REGLAS]),
+      estadoRevision: In([EstadoRevision.PENDIENTE, EstadoRevision.NO_RESPALDADA]),
       revisada: false,
     });
-    await this.repo.save(
-      generadas.map((r) => this.repo.create({ ...r, origen, evaluacion: { id: evaluacionId } })),
-    );
-    return { origen, recomendaciones: await this.listar(evaluacionId) };
+    const modelo = deIa ? this.ia.ultimoModelo : null;
+    await this.repo.save([
+      ...generadas.map((r) =>
+        this.repo.create({ ...r, origen, modelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.PENDIENTE, evaluacion: { id: evaluacionId } }),
+      ),
+      // Paso 2 - Las que citaron mal la norma se guardan como evidencia del control, pero no se muestran.
+      ...this.ia.ultimasNoRespaldadas.map((r) =>
+        this.repo.create({ ...r, origen: OrigenRecomendacion.IA, modelo: this.ia.ultimoModelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.NO_RESPALDADA, evaluacion: { id: evaluacionId } }),
+      ),
+    ]);
+    return {
+      origen,
+      modelo,
+      motivo: deIa ? null : this.ia.ultimoError,
+      noRespaldadas: this.ia.ultimasNoRespaldadas.length,
+      recomendaciones: await this.listar(evaluacionId),
+    };
   }
 
   async crear(evaluacionId: number, dto: CrearRecomendacionDto, user: UsuarioActual) {
     await this.verificarAcceso(evaluacionId, user);
     return this.repo.save(
-      this.repo.create({ ...dto, origen: OrigenRecomendacion.MANUAL, revisada: true, evaluacion: { id: evaluacionId } }),
+      this.repo.create({ ...dto, origen: OrigenRecomendacion.MANUAL, revisada: true, estadoRevision: EstadoRevision.ACEPTADA, evaluacion: { id: evaluacionId } }),
     );
   }
 
@@ -62,21 +91,44 @@ export class RecomendacionesService {
     const rec = await this.repo.findOne({ where: { id }, relations: { evaluacion: true } });
     if (!rec) throw new NotFoundException('Recomendación no encontrada');
     await this.verificarAcceso(rec.evaluacion.id, user);
+    const original = rec.textoOriginal ?? rec.texto;
     Object.assign(rec, dto, { revisada: true });
+    // Paso 3 - Si el texto cambió es EDITADA; si se guardó igual, el evaluador la ACEPTÓ.
+    if (rec.origen !== OrigenRecomendacion.MANUAL) {
+      rec.estadoRevision = rec.texto.trim() !== original.trim() ? EstadoRevision.EDITADA : EstadoRevision.ACEPTADA;
+    }
     await this.auditoria.registrar(user.id, 'EDITAR', 'Recomendacion', id);
     return this.repo.save(rec);
   }
 
+  /** Paso 3 - El evaluador acepta la recomendación automática sin cambios. */
+  async aceptar(id: number, user: UsuarioActual) {
+    const rec = await this.repo.findOne({ where: { id }, relations: { evaluacion: true } });
+    if (!rec) throw new NotFoundException('Recomendación no encontrada');
+    await this.verificarAcceso(rec.evaluacion.id, user);
+    rec.revisada = true;
+    if (rec.estadoRevision === EstadoRevision.PENDIENTE) rec.estadoRevision = EstadoRevision.ACEPTADA;
+    await this.auditoria.registrar(user.id, 'ACEPTAR', 'Recomendacion', id);
+    return this.repo.save(rec);
+  }
+
+  /**
+   * Paso 3 - Las automáticas se marcan como DESCARTADAS (no se borran) para medir cuántas rechaza el evaluador.
+   * Las manuales sí se eliminan.
+   */
   async eliminar(id: number, user: UsuarioActual) {
     const rec = await this.repo.findOne({ where: { id }, relations: { evaluacion: true } });
     if (!rec) throw new NotFoundException('Recomendación no encontrada');
     await this.verificarAcceso(rec.evaluacion.id, user);
-    await this.repo.delete(id);
+    if (rec.origen === OrigenRecomendacion.MANUAL) await this.repo.delete(id);
+    else await this.repo.update(id, { estadoRevision: EstadoRevision.DESCARTADA, revisada: true });
+    await this.auditoria.registrar(user.id, 'DESCARTAR', 'Recomendacion', id);
     return { eliminado: true };
   }
 
   // ----- RF27 Plan de mejora -----
-  listarAcciones(evaluacionId: number) {
+  async listarAcciones(evaluacionId: number, user?: UsuarioActual) {
+    if (user) await this.verificarLectura(evaluacionId, user);
     return this.acciones.find({
       where: { evaluacion: { id: evaluacionId } },
       relations: { recomendacion: true },
@@ -103,6 +155,8 @@ export class RecomendacionesService {
   async convertirEnAccion(recomendacionId: number, responsable: string, user: UsuarioActual) {
     const rec = await this.repo.findOne({ where: { id: recomendacionId }, relations: { evaluacion: true } });
     if (!rec) throw new NotFoundException('Recomendación no encontrada');
+    // Paso 3 - Llevar una recomendación pendiente al plan de mejora equivale a aceptarla.
+    if (rec.estadoRevision === EstadoRevision.PENDIENTE) await this.repo.update(rec.id, { estadoRevision: EstadoRevision.ACEPTADA, revisada: true });
     const plazo = new Date(Date.now() + DIAS_POR_PRIORIDAD[rec.prioridad] * 86400000);
     return this.crearAccion(
       rec.evaluacion.id,
@@ -136,6 +190,18 @@ export class RecomendacionesService {
   }
 
   // ---------------------------------------------------------------- helpers
+  /**
+   * Las evaluaciones finalizadas antes de que existieran los numerales guardaron un diagnóstico sin ellos.
+   * Se completan desde la pregunta (sin modificar el diagnóstico guardado) para poder anclar la IA a la norma.
+   */
+  private async completarNumerales(ev: Evaluacion) {
+    const sinNumeral = ev.diagnostico!.incumplimientos.filter((h) => !h.numeral);
+    if (!sinNumeral.length) return;
+    const preguntas = await this.preguntas.find({ where: { id: In(sinNumeral.map((h) => h.preguntaId)) } });
+    const numerales = new Map<number, string | null>(preguntas.map((p: Pregunta): [number, string | null] => [p.id, p.numeralNorma]));
+    sinNumeral.forEach((h) => (h.numeral = numerales.get(h.preguntaId) ?? null));
+  }
+
   private porReglas(ev: Evaluacion): RecomendacionIa[] {
     return ev
       .diagnostico!.incumplimientos.filter((h) => h.recomendacionBase)
@@ -145,7 +211,20 @@ export class RecomendacionesService {
         texto: h.recomendacionBase!,
         prioridad: h.critica ? Prioridad.ALTA : h.puntaje < 25 ? Prioridad.MEDIA : Prioridad.BAJA,
         dimension: h.dimension,
+        numeral: h.numeral ?? null,
       }));
+  }
+
+  /** Mismas reglas de visibilidad que usa el módulo de evaluaciones (RNF07). */
+  private async verificarLectura(evaluacionId: number, user: UsuarioActual) {
+    const ev = await this.evaluaciones.findOneBy({ id: evaluacionId });
+    if (!ev) throw new NotFoundException('Evaluación no encontrada');
+    if (user.rol === RolCodigo.EVALUADOR && ev.evaluador.id !== user.id) {
+      throw new ForbiddenException('Solo puede acceder a sus propias evaluaciones');
+    }
+    if (user.rol === RolCodigo.CONSULTOR && ![EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA].includes(ev.estado)) {
+      throw new ForbiddenException('El consultor solo puede ver evaluaciones validadas');
+    }
   }
 
   private async verificarAcceso(evaluacionId: number, user: UsuarioActual) {

@@ -8,15 +8,22 @@ import { RecomendacionesService } from './recomendaciones.service';
 export class RecomendacionesController {
   constructor(private readonly service: RecomendacionesService) {}
 
+  /** Diagnóstico del servicio de IA (sin exponer la clave). */
+  @Get('recomendaciones/ia/estado')
+  @Roles(RolCodigo.ADMIN)
+  estadoIa() {
+    return this.service.estadoIa();
+  }
+
   @Get('evaluaciones/:id/recomendaciones')
-  listar(@Param('id', ParseIntPipe) id: number) {
-    return this.service.listar(id);
+  listar(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: UsuarioActual) {
+    return this.service.listar(id, user);
   }
 
   @Post('evaluaciones/:id/recomendaciones/generar')
   @Roles(RolCodigo.ADMIN, RolCodigo.EVALUADOR)
-  generar(@Param('id', ParseIntPipe) id: number) {
-    return this.service.generar(id);
+  generar(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: UsuarioActual) {
+    return this.service.generar(id, user);
   }
 
   @Post('evaluaciones/:id/recomendaciones')
@@ -29,6 +36,13 @@ export class RecomendacionesController {
   @Roles(RolCodigo.ADMIN, RolCodigo.EVALUADOR)
   actualizar(@Param('id', ParseIntPipe) id: number, @Body() dto: ActualizarRecomendacionDto, @CurrentUser() user: UsuarioActual) {
     return this.service.actualizar(id, dto, user);
+  }
+
+  /** Paso 3 - Aceptar sin cambios una recomendación automática. */
+  @Post('recomendaciones/:id/aceptar')
+  @Roles(RolCodigo.ADMIN, RolCodigo.EVALUADOR)
+  aceptar(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: UsuarioActual) {
+    return this.service.aceptar(id, user);
   }
 
   @Delete('recomendaciones/:id')
@@ -45,8 +59,8 @@ export class RecomendacionesController {
 
   // ----- Plan de mejora (RF27) -----
   @Get('evaluaciones/:id/plan-mejora')
-  plan(@Param('id', ParseIntPipe) id: number) {
-    return this.service.listarAcciones(id);
+  plan(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: UsuarioActual) {
+    return this.service.listarAcciones(id, user);
   }
 
   @Post('evaluaciones/:id/plan-mejora')
