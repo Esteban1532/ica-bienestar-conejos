@@ -27,6 +27,12 @@ export class ReportesController {
     return this.service.tablero(filtroDesdeQuery(q), user);
   }
 
+  /** HU-25 - Resultados estadísticos (estadística descriptiva, cumplimiento por indicador y por libertad). */
+  @Get('estadisticas')
+  estadisticas(@Query() q: Record<string, string>, @CurrentUser() user: UsuarioActual) {
+    return this.service.estadisticas(filtroDesdeQuery(q), user);
+  }
+
   @Get('evaluaciones.csv')
   async csv(@Query() q: Record<string, string>, @CurrentUser() user: UsuarioActual, @Res() res: Response) {
     const csv = await this.service.exportarCsv(filtroDesdeQuery(q), user);

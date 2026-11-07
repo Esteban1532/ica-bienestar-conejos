@@ -1,20 +1,39 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { UsuarioActual } from '../../common/decorators';
 import { EstadoEvaluacion } from '../../common/enums';
 import { MailService } from '../../common/mail/mail.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Certificado } from '../evaluaciones/certificado.entity';
+import { Evidencia } from '../evaluaciones/evidencia.entity';
 import { FiltroEvaluaciones } from '../evaluaciones/evaluacion.dto';
 import { Evaluacion } from '../evaluaciones/evaluacion.entity';
 import { EvaluacionesService } from '../evaluaciones/evaluaciones.service';
+import { Respuesta } from '../evaluaciones/respuesta.entity';
+import { Recomendacion } from '../recomendaciones/recomendacion.entity';
 import { Finca } from '../fincas/finca.entity';
 import { RecomendacionesService } from '../recomendaciones/recomendaciones.service';
+import { fuerzaCorrelacion, histograma, metricasFotos, metricasIa, pearson, porcentaje, redondear, resumen } from './estadistica';
 import { PdfService } from './pdf.service';
 
-const CON_RESULTADO = [EstadoEvaluacion.FINALIZADA, EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA];
+const CON_RESULTADO = [EstadoEvaluacion.FINALIZADA, EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA, EstadoEvaluacion.CERTIFICADA];
+
+/** Puntaje normalizado desde el cual un indicador se considera cumplido (igual al umbral de incumplimiento del motor). */
+const UMBRAL_CUMPLE = 0.5;
+
+/**
+ * Relación entre las dimensiones del checklist y las cinco libertades del Manual MN-IDP-05 (numeral 6).
+ * Se usa para resumir el cumplimiento por libertad.
+ */
+export const LIBERTADES: { numero: number; nombre: string; dimensiones: string[] }[] = [
+  { numero: 1, nombre: 'Libre de hambre, sed y desnutrición', dimensiones: ['Alimentación y agua'] },
+  { numero: 2, nombre: 'Libre de temor y angustia', dimensiones: ['Comportamiento', 'Manejo, transporte y sacrificio'] },
+  { numero: 3, nombre: 'Libre de molestias físicas y térmicas', dimensiones: ['Instalaciones y ambiente'] },
+  { numero: 4, nombre: 'Libre de dolor, lesión y enfermedad', dimensiones: ['Sanidad', 'Manejo, transporte y sacrificio'] },
+  { numero: 5, nombre: 'Libre para manifestar su comportamiento natural', dimensiones: ['Comportamiento'] },
+];
 
 @Injectable()
 export class ReportesService {
@@ -26,7 +45,155 @@ export class ReportesService {
     private readonly auditoria: AuditoriaService,
     @InjectRepository(Certificado) private readonly certificados: Repository<Certificado>,
     @InjectRepository(Finca) private readonly fincas: Repository<Finca>,
+    @InjectRepository(Respuesta) private readonly respuestas: Repository<Respuesta>,
+    @InjectRepository(Recomendacion) private readonly recsRepo: Repository<Recomendacion>,
+    @InjectRepository(Evidencia) private readonly evidenciasRepo: Repository<Evidencia>,
   ) {}
+
+  /**
+   * HU-25 - Resultados estadísticos de las evaluaciones con resultado:
+   * estadística descriptiva del puntaje total y por dimensión, distribución por nivel, histograma,
+   * cumplimiento por indicador y por libertad, comparación por tipo de productor y sistema productivo,
+   * y correlación entre el tamaño del inventario y el puntaje.
+   */
+  async estadisticas(filtro: FiltroEvaluaciones, user: UsuarioActual) {
+    const todas = await this.evaluaciones.listar(filtro, user);
+    const lista = todas.filter((e) => CON_RESULTADO.includes(e.estado) && e.puntajeTotal !== null);
+    const totales = lista.map((e) => e.puntajeTotal!);
+    // La consulta del listado no trae las relaciones de la finca (tipo de productor, sistema e inventario).
+    const fincasCompletas = new Map<number, Finca>();
+    if (lista.length) {
+      const fincas = await this.fincas.find({ where: { id: In([...new Set(lista.map((e) => e.finca.id))]) } });
+      fincas.forEach((f: Finca) => fincasCompletas.set(f.id, f));
+    }
+    const fincaDe = (e: Evaluacion) => fincasCompletas.get(e.finca.id) ?? e.finca;
+
+    // Puntaje por dimensión
+    const porDimension = new Map<string, number[]>();
+    lista.forEach((e) =>
+      e.diagnostico?.dimensiones.forEach((d) => porDimension.set(d.nombre, [...(porDimension.get(d.nombre) ?? []), d.puntaje])),
+    );
+    const dimensiones = [...porDimension.entries()].map(([nombre, v]) => ({ nombre, ...resumen(v) }));
+
+    // Distribución por nivel
+    const ordenNiveles = ['Excelente', 'Bueno', 'Aceptable', 'Deficiente', 'Crítico'];
+    const niveles = ordenNiveles.map((nivel) => {
+      const cantidad = lista.filter((e) => e.nivel === nivel).length;
+      return { nivel, cantidad, porcentaje: porcentaje(cantidad, lista.length) };
+    });
+
+    // Cumplimiento por indicador (a partir de las respuestas puntuadas)
+    const respuestas = lista.length
+      ? await this.respuestas.find({ where: { evaluacion: { id: In(lista.map((e) => e.id)) } } })
+      : [];
+    const indicadores = new Map<
+      string,
+      { codigo: string; enunciado: string; numeral: string | null; critica: boolean; referenciaTecnica: boolean; evaluadas: number; cumplen: number; preguntaId: number }
+    >();
+    for (const r of respuestas) {
+      if (r.puntaje === null || r.puntaje === undefined) continue;
+      const p = r.pregunta;
+      const clave = p.codigo ?? String(p.id);
+      const it = indicadores.get(clave) ?? {
+        codigo: clave,
+        enunciado: p.enunciado,
+        numeral: p.numeralNorma ?? null,
+        critica: p.critica,
+        referenciaTecnica: p.referenciaTecnica,
+        evaluadas: 0,
+        cumplen: 0,
+        preguntaId: p.id,
+      };
+      // Si el mismo código existe en varias versiones del checklist, se muestra el texto de la más reciente.
+      if (p.id > it.preguntaId) {
+        Object.assign(it, { enunciado: p.enunciado, numeral: p.numeralNorma ?? null, critica: p.critica, referenciaTecnica: p.referenciaTecnica, preguntaId: p.id });
+      }
+      it.evaluadas++;
+      if (r.puntaje >= UMBRAL_CUMPLE) it.cumplen++;
+      indicadores.set(clave, it);
+    }
+    const cumplimiento = [...indicadores.values()]
+      .map(({ preguntaId: _id, ...i }) => ({ ...i, porcentaje: porcentaje(i.cumplen, i.evaluadas) }))
+      .sort((a, b) => a.porcentaje - b.porcentaje || a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
+    const normativos = cumplimiento.filter((i) => !i.referenciaTecnica);
+
+    // Cumplimiento por libertad (promedio de los puntajes de las dimensiones relacionadas)
+    const libertades = LIBERTADES.map((l) => {
+      const valores = l.dimensiones.flatMap((d) => porDimension.get(d) ?? []);
+      return { numero: l.numero, nombre: l.nombre, dimensiones: l.dimensiones, ...resumen(valores) };
+    });
+
+    // Comparación por grupos
+    const agrupar = (clave: (e: (typeof lista)[number]) => string | undefined) => {
+      const grupos = new Map<string, number[]>();
+      lista.forEach((e) => {
+        const k = clave(e) ?? 'Sin dato';
+        grupos.set(k, [...(grupos.get(k) ?? []), e.puntajeTotal!]);
+      });
+      return [...grupos.entries()].map(([nombre, v]) => ({ nombre, ...resumen(v) })).sort((a, b) => (b.media ?? 0) - (a.media ?? 0));
+    };
+
+    // Correlación: tamaño del inventario vs. puntaje
+    const tamano = lista.map((e) => (fincaDe(e).inventario ?? []).reduce((a, i) => a + i.cantidad, 0));
+    const r = pearson(tamano, totales);
+
+    // Alertas críticas
+    const alertas = new Map<string, { codigo: string; enunciado: string; numeral: string | null; veces: number }>();
+    lista.forEach((e) =>
+      e.diagnostico?.alertasCriticas.forEach((a) => {
+        const k = a.codigo ?? a.enunciado;
+        const it = alertas.get(k) ?? { codigo: k, enunciado: a.enunciado, numeral: a.numeral ?? null, veces: 0 };
+        it.veces++;
+        alertas.set(k, it);
+      }),
+    );
+    const conAlertas = lista.filter((e) => e.diagnostico?.alertasCriticas.length).length;
+
+    // Paso 3 - Utilidad de la IA: qué hizo el evaluador con las recomendaciones de IA frente a las de reglas.
+    const recs = lista.length
+      ? await this.recsRepo.find({ where: { evaluacion: { id: In(lista.map((e) => e.id)) } } })
+      : [];
+    // Paso 4 - Fotos de evidencia analizadas con IA y la decisión del evaluador.
+    const fotos = lista.length
+      ? (await this.evidenciasRepo.find({ where: { evaluacion: { id: In(lista.map((e) => e.id)) } } })).filter((x) => x.analisisIa)
+      : [];
+
+    return {
+      generado: new Date().toISOString(),
+      muestra: {
+        evaluaciones: lista.length,
+        fincas: new Set(lista.map((e) => e.finca.id)).size,
+        desde: lista.length ? new Date(Math.min(...lista.map((e) => +new Date(e.fechaVisita)))).toISOString().slice(0, 10) : null,
+        hasta: lista.length ? new Date(Math.max(...lista.map((e) => +new Date(e.fechaVisita)))).toISOString().slice(0, 10) : null,
+      },
+      puntajeTotal: resumen(totales),
+      histograma: histograma(totales),
+      niveles,
+      dimensiones,
+      libertades,
+      indicadores: {
+        evaluados: normativos.length,
+        cumplimientoPromedio: normativos.length ? redondear(normativos.reduce((a, i) => a + i.porcentaje, 0) / normativos.length) : 0,
+        menorCumplimiento: normativos.slice(0, 10),
+        mayorCumplimiento: [...normativos].reverse().slice(0, 5),
+        referenciasTecnicas: cumplimiento.filter((i) => i.referenciaTecnica),
+        todos: cumplimiento,
+      },
+      alertasCriticas: {
+        evaluacionesConAlertas: conAlertas,
+        porcentaje: porcentaje(conAlertas, lista.length),
+        frecuentes: [...alertas.values()].sort((a, b) => b.veces - a.veces),
+      },
+      porTipoProductor: agrupar((e) => fincaDe(e).tipoProductor?.nombre),
+      porSistemaProductivo: agrupar((e) => fincaDe(e).sistemaProductivo?.nombre),
+      porMunicipio: agrupar((e) => e.finca.municipio?.nombre),
+      correlacionInventario: { r, interpretacion: fuerzaCorrelacion(r), pares: tamano.length },
+      ia: metricasIa(recs.map((x: Recomendacion) => ({ origen: x.origen, estado: x.estadoRevision, numeral: x.numeral, modelo: x.modelo }))),
+      fotos: metricasFotos(
+        fotos.map((x) => ({ estado: x.analisisEstado, conSugerencia: !!x.analisisIa?.sugerencia, modelo: x.analisisModelo })),
+      ),
+    };
+  }
 
   /** RF30 - Indicadores agregados por finca, especie, zona y periodo. */
   async tablero(filtro: FiltroEvaluaciones, user: UsuarioActual) {
@@ -109,7 +276,7 @@ export class ReportesService {
   /** RF38 - Certificación cuando la finca cumple a satisfacción; se envía por correo. */
   async certificar(id: number, user: UsuarioActual) {
     const ev = await this.evaluaciones.obtener(id, user);
-    if (![EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA].includes(ev.estado)) {
+    if (![EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA, EstadoEvaluacion.CERTIFICADA].includes(ev.estado)) {
       throw new BadRequestException('Solo se certifican evaluaciones validadas');
     }
     const umbral = ev.checklist.umbralCertificacion;
@@ -122,6 +289,7 @@ export class ReportesService {
       );
     }
     let certificado = await this.certificados.findOne({ where: { evaluacion: { id } } });
+    const nuevo = !certificado;
     if (!certificado) {
       certificado = await this.certificados.save(
         this.certificados.create({
@@ -133,8 +301,13 @@ export class ReportesService {
       );
       await this.auditoria.registrar(user.id, 'CERTIFICAR', 'Evaluacion', id, { codigo: certificado.codigo });
     }
+    // La evaluación queda en estado Certificada (antes seguía en Validada y terminaba como Cerrada).
+    if (ev.estado !== EstadoEvaluacion.CERTIFICADA) {
+      await this.evaluaciones.marcarCertificada(id, certificado.codigo, user);
+    }
     const pdf = await this.pdf.certificado(ev, certificado.codigo);
-    if (ev.finca.email) {
+    // El correo se envía solo al emitirlo; volver a descargarlo no lo reenvía.
+    if (nuevo && ev.finca.email) {
       await this.mail.enviar(
         ev.finca.email,
         `Certificado de bienestar animal - ${ev.finca.nombre}`,
@@ -142,6 +315,6 @@ export class ReportesService {
         [{ filename: `certificado-${certificado.codigo}.pdf`, content: pdf }],
       );
     }
-    return { pdf, codigo: certificado.codigo, enviadoA: ev.finca.email };
+    return { pdf, codigo: certificado.codigo, enviadoA: nuevo ? ev.finca.email : null };
   }
 }

@@ -39,8 +39,20 @@ export class PdfService {
       doc.x = 50;
       doc.moveDown();
 
-      this.lista(doc, 'Alertas críticas', d.alertasCriticas.map((h) => `${h.codigo} ${h.enunciado}`), '#c62828');
-      this.lista(doc, 'Incumplimientos', d.incumplimientos.filter((h) => !h.critica).map((h) => `${h.codigo} ${h.enunciado} (${h.puntaje}%)`));
+      const numeral = (h: { numeral?: string | null }) => (h.numeral ? ` [num. ${h.numeral}]` : '');
+      this.lista(doc, 'Alertas críticas', d.alertasCriticas.map((h) => `${h.codigo} ${h.enunciado}${numeral(h)}`), '#c62828');
+      this.lista(
+        doc,
+        'Incumplimientos',
+        d.incumplimientos.filter((h) => !h.critica).map((h) => `${h.codigo} ${h.enunciado} (${h.puntaje}%)${numeral(h)}`),
+      );
+      if (d.referenciasTecnicas?.length) {
+        this.lista(
+          doc,
+          'Referencias técnicas fuera de rango (no afectan el puntaje; la norma no fija el valor)',
+          d.referenciasTecnicas.map((h) => `${h.codigo} ${h.enunciado}`),
+        );
+      }
       this.lista(doc, 'Fortalezas', d.fortalezas);
       this.lista(doc, 'Oportunidades de mejora', d.oportunidadesMejora);
 
