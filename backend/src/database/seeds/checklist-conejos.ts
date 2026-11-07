@@ -12,6 +12,10 @@ export interface PreguntaSeed {
   critica?: boolean;
   obligatoria?: boolean;
   recomendacion?: string;
+  /** Numeral de la Res. 205 de 2022 / Manual MN-IDP-05 (versión 2). */
+  numeralNorma?: string | null;
+  /** HU-03 - Valor sin respaldo normativo: se muestra pero no afecta el puntaje. */
+  referenciaTecnica?: boolean;
 }
 
 export interface DimensionSeed {
