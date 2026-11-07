@@ -239,8 +239,10 @@ stateDiagram-v2
     FINALIZADA --> EN_PROCESO : devolver con observación (Admin)
     VALIDADA --> EN_PROCESO : devolver (Admin)
     VALIDADA --> CERRADA : cerrar (Admin)
-    VALIDADA --> VALIDADA : certificar [puntaje ≥ umbral y sin alertas críticas] (RF38)
+    VALIDADA --> CERTIFICADA : certificar [puntaje ≥ umbral y sin alertas críticas] (RF38)
+    CERRADA --> CERTIFICADA : certificar [puntaje ≥ umbral y sin alertas críticas] (RF38)
     CERRADA --> [*]
+    CERTIFICADA --> [*]
 ```
 
 ## 4. Diagrama de secuencia: finalizar evaluación

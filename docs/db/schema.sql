@@ -135,11 +135,13 @@ CREATE TABLE preguntas (
     ayuda           TEXT,
     tipo            VARCHAR(20) NOT NULL CHECK (tipo IN ('SI_NO', 'UNICA', 'MULTIPLE', 'ESCALA', 'NUMERICA', 'TEXTO', 'EVIDENCIA')),
     opciones        TEXT,   -- JSON: [{ valor, etiqueta, puntaje 0-1 }]
-    config          TEXT,   -- JSON: { min, max, optimoMin, optimoMax, unidad }
+    config          TEXT,   -- JSON: { min, max, optimoMin, optimoMax, unidad, estricto }
     peso            REAL    NOT NULL DEFAULT 1 CHECK (peso >= 0),
     obligatoria     BOOLEAN NOT NULL DEFAULT TRUE,
     critica         BOOLEAN NOT NULL DEFAULT FALSE,
     recomendacion   TEXT,
+    "numeralNorma"  VARCHAR(60),                          -- numeral de la Res. 205/2022 - Manual MN-IDP-05
+    "referenciaTecnica" BOOLEAN NOT NULL DEFAULT FALSE,  -- HU-03: valor sin respaldo normativo (no puntúa)
     orden           INT     NOT NULL DEFAULT 0,
     "creadoEn"      TIMESTAMP NOT NULL DEFAULT now(),
     "actualizadoEn" TIMESTAMP NOT NULL DEFAULT now()
@@ -153,7 +155,7 @@ CREATE TABLE evaluaciones (
     "checklistId"       INT NOT NULL REFERENCES checklists (id),
     "evaluadorId"       INT NOT NULL REFERENCES usuarios (id),
     estado              VARCHAR(20) NOT NULL DEFAULT 'BORRADOR'
-                        CHECK (estado IN ('BORRADOR', 'EN_PROCESO', 'FINALIZADA', 'VALIDADA', 'CERRADA')),
+                        CHECK (estado IN ('BORRADOR', 'EN_PROCESO', 'FINALIZADA', 'VALIDADA', 'CERRADA', 'CERTIFICADA')),
     "fechaVisita"       TIMESTAMP NOT NULL,
     "ultimoGuardado"    TIMESTAMP,
     "fechaFinalizacion" TIMESTAMP,
@@ -189,6 +191,10 @@ CREATE TABLE evidencias (
     "mimeType"       VARCHAR(80)  NOT NULL,
     "tamanoBytes"    INT NOT NULL,
     "subidoPorId"    INT REFERENCES usuarios (id),
+    "analisisIa"     TEXT,                    -- JSON del análisis de la foto con IA (paso 4)
+    "analisisModelo" VARCHAR(60),             -- modelo de Gemini que analizó la foto
+    "analisisEstado" VARCHAR(20),             -- PENDIENTE | APLICADA | DESCARTADA (decisión del evaluador)
+    "analizadoEn"    TIMESTAMP,
     "creadoEn"       TIMESTAMP NOT NULL DEFAULT now(),
     "actualizadoEn"  TIMESTAMP NOT NULL DEFAULT now()
 );

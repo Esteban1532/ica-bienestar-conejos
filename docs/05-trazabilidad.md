@@ -39,10 +39,22 @@ Estado: ✅ implementado · 🟡 parcial / preparado · ⏳ pendiente
 | RF33 | Búsqueda y filtrado | ✅ | filtros en fincas y evaluaciones | listas con filtros |
 | RF34 | Trazabilidad | ✅ | `auditoria` | `admin/auditoria` |
 | RF35 | Catálogos | ✅ | `catalogo_items` | `admin/catalogos` |
-| RF36 | Estados de evaluación | ✅ | BORRADOR → EN_PROCESO → FINALIZADA → VALIDADA → CERRADA | acciones Validar / Devolver / Cerrar |
+| RF36 | Estados de evaluación | ✅ | BORRADOR → EN_PROCESO → FINALIZADA → VALIDADA → CERRADA o CERTIFICADA | acciones Validar / Devolver / Cerrar / Certificar |
 | RF38 | Certificación por correo | ✅ | `POST /reportes/evaluaciones/:id/certificado` | botón "Certificar" |
 | RF38b | Multi-especie activar/desactivar | ✅ | `especies.activa` | `admin/catalogos` |
 | RF40 | Notificaciones | ✅ | en plataforma + correo | campana en la barra superior |
+
+## Historias agregadas en la entrega final
+
+| HU | Qué se hizo | Backend | Frontend | Pruebas |
+|---|---|---|---|---|
+| HU-01 | Checklist v2 alineado con la Res. 205 de 2022 (60 indicadores, numeral por pregunta) | `database/seeds/checklist-conejos-v2.ts`, `SeedService.sincronizarChecklistNorma` | `parametrizacion` (campo numeral), `evaluacion-form` (insignia) | `checklist-conejos-v2.spec.ts` |
+| HU-02 | Altura de jaulas ≥ 60 cm (numeral 8 f), mínimo estricto | `config.estricto` en `MotorPuntajeService.puntuar` | casilla "Valor normativo estricto" | `motor-puntaje.spec.ts`, `checklist-conejos-v2.spec.ts` |
+| HU-03 | Referencias técnicas (I1, I2, I6, S4, S5, M3) con peso 0 y sin alertas; I10 reformulado | `preguntas.referenciaTecnica`, `diagnostico.referenciasTecnicas` | insignia "Ref. técnica", sección en resultados | `motor-puntaje.spec.ts`, `checklist-conejos-v2.spec.ts` |
+| HU-25 | Resultados estadísticos | `GET /api/reportes/estadisticas`, `reportes/estadistica.ts` | `features/estadisticas` (menú "Estadísticas") | `estadistica.spec.ts` |
+| HU-26 | Informe de pruebas | `npm test` (Node test runner) | — | [08-pruebas.md](08-pruebas.md) |
+| HU-27 | Datos de demostración (6 fincas, 12 evaluaciones con el checklist v2) | `database/datos-demo.service.ts` (`SEED_DEMO`) | — | — |
+| HU-28 | Búsqueda y filtrado (RF33) | filtros existentes en `GET /evaluaciones` y `/fincas` | listas con filtros | casos CP-23 |
 
 ## No funcionales
 

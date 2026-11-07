@@ -1,0 +1,6 @@
+{
+  "fecha": "7 de noviembre de 2026",
+  "automaticas": "45 de 45 aprobadas (10 suites, 0 fallidas)",
+  "buildBackend": "exitosa (nest build)",
+  "buildFrontend": "exitosa (ng build; módulos Estadísticas, recomendaciones con IA y análisis de fotos incluidos)"
+}
