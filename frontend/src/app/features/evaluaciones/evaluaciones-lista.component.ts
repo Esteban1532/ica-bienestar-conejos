@@ -95,7 +95,7 @@ export class EvaluacionesListaComponent implements OnInit {
   readonly estado = input<string>('');
   protected readonly lista = signal<Evaluacion[]>([]);
   protected readonly especies = signal<Especie[]>([]);
-  protected readonly estados = ['BORRADOR', 'EN_PROCESO', 'FINALIZADA', 'VALIDADA', 'CERRADA'];
+  protected readonly estados = ['BORRADOR', 'EN_PROCESO', 'FINALIZADA', 'VALIDADA', 'CERRADA', 'CERTIFICADA'];
   protected readonly niveles = ['Excelente', 'Bueno', 'Aceptable', 'Deficiente', 'Crítico'];
   protected filtro = { estado: '', nivel: '', especieId: '', desde: '', hasta: '' };
 

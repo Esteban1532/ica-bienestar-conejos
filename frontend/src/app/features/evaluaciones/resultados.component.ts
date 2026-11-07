@@ -33,6 +33,9 @@ type Pestana = 'diagnostico' | 'recomendaciones' | 'plan' | 'respuestas';
               <button class="btn btn-accent" type="button" (click)="certificar()" [disabled]="!certificable()" [title]="certificable() ? '' : motivoNoCertificable()">🏅 Certificar</button>
               <button class="btn" type="button" (click)="estado('cerrar')">Cerrar</button>
             }
+            @if (e.estado === 'CERTIFICADA') {
+              <button class="btn btn-accent" type="button" (click)="certificar()">🏅 Descargar certificado</button>
+            }
           }
         </div>
       </div>
@@ -54,7 +57,7 @@ type Pestana = 'diagnostico' | 'recomendaciones' | 'plan' | 'respuestas';
           <div class="alert alert-danger" role="alert" style="margin-top:1rem">
             <strong>⚠ {{ d.alertasCriticas.length }} alerta(s) crítica(s):</strong>
             <ul>
-              @for (a of d.alertasCriticas; track a.preguntaId) {<li>{{ a.codigo }} · {{ a.enunciado }} ({{ a.dimension }})</li>}
+              @for (a of d.alertasCriticas; track a.preguntaId) {<li>{{ a.codigo }} · {{ a.enunciado }} ({{ a.dimension }})@if (a.numeral) {<span> · num. {{ a.numeral }}</span>}</li>}
             </ul>
           </div>
         }
@@ -80,22 +83,30 @@ type Pestana = 'diagnostico' | 'recomendaciones' | 'plan' | 'respuestas';
                 <h3>❌ Hallazgos e incumplimientos (ordenados por riesgo)</h3>
                 <div class="table-wrap">
                   <table class="table">
-                    <thead><tr><th>Código</th><th>Indicador</th><th>Dimensión</th><th>Cumplimiento</th></tr></thead>
+                    <thead><tr><th>Código</th><th>Indicador</th><th>Numeral</th><th>Dimensión</th><th>Cumplimiento</th></tr></thead>
                     <tbody>
                       @for (h of d.incumplimientos; track h.preguntaId) {
                         <tr [class.critico]="h.critica">
                           <td>{{ h.codigo }} @if (h.critica) {<span class="badge badge-danger">Crítico</span>}</td>
                           <td>{{ h.enunciado }}</td>
+                          <td>{{ h.numeral ?? '—' }}</td>
                           <td>{{ h.dimension }}</td>
                           <td>{{ h.puntaje }}%</td>
                         </tr>
                       } @empty {
-                        <tr><td colspan="4" class="muted">Sin incumplimientos.</td></tr>
+                        <tr><td colspan="5" class="muted">Sin incumplimientos.</td></tr>
                       }
                     </tbody>
                   </table>
                 </div>
               </section>
+              @if (d.referenciasTecnicas?.length) {
+                <section class="card" style="grid-column: 1 / -1">
+                  <h3>ℹ Referencias técnicas fuera del rango sugerido</h3>
+                  <p class="small muted">La Res. 205 de 2022 no fija estos valores (numeral 8 r: los definirá la metodología del ICA). Se informan como orientación y no afectan el puntaje.</p>
+                  <ul>@for (h of d.referenciasTecnicas; track h.preguntaId) {<li>{{ h.codigo }} · {{ h.enunciado }}</li>}</ul>
+                </section>
+              }
             </div>
           }
           @case ('recomendaciones') {
@@ -128,16 +139,23 @@ type Pestana = 'diagnostico' | 'recomendaciones' | 'plan' | 'respuestas';
                     <div class="row">
                       <span [class]="'badge ' + clasePrioridad(r.prioridad)">{{ r.prioridad }}</span>
                       <span class="badge" [class.badge-info]="r.origen === 'IA'">{{ r.origen === 'IA' ? '🤖 IA' : r.origen === 'REGLAS' ? '📋 Reglas' : '✍ Manual' }}</span>
-                      @if (r.revisada) {<span class="badge badge-ok">Revisada</span>}
+                      @if (r.numeral) {<span class="badge badge-norma" title="Numeral de la Res. 205 de 2022 / Manual MN-IDP-05 que la respalda">Num. {{ r.numeral }}</span>}
+                      @if (r.estadoRevision === 'ACEPTADA') {<span class="badge badge-ok">Aceptada</span>}
+                      @else if (r.estadoRevision === 'EDITADA') {<span class="badge badge-ok">Editada</span>}
+                      @else if (r.revisada) {<span class="badge badge-ok">Revisada</span>}
                       <span class="muted small">{{ r.dimension }}</span>
+                      @if (r.modelo) {<span class="muted small">· {{ r.modelo }}</span>}
                     </div>
                     <h3 style="margin-top:.5rem">{{ r.titulo }}</h3>
                     <p>{{ r.texto }}</p>
                     @if (puedeEditarRecs()) {
                       <div class="row">
+                        @if (r.origen !== 'MANUAL' && r.estadoRevision === 'PENDIENTE') {
+                          <button class="btn btn-sm btn-primary" type="button" (click)="aceptarRec(r)">✓ Aceptar</button>
+                        }
                         <button class="btn btn-sm" type="button" (click)="editar(r)">✎ Revisar / ajustar</button>
                         <button class="btn btn-sm" type="button" (click)="aAccion(r)">→ Plan de mejora</button>
-                        <button class="btn btn-sm btn-danger" type="button" (click)="eliminarRec(r)">Eliminar</button>
+                        <button class="btn btn-sm btn-danger" type="button" (click)="eliminarRec(r)">{{ r.origen === 'MANUAL' ? 'Eliminar' : 'Descartar' }}</button>
                       </div>
                     }
                   }
@@ -228,6 +246,7 @@ type Pestana = 'diagnostico' | 'recomendaciones' | 'plan' | 'respuestas';
     }
   `,
   styles: `
+    .badge-norma { background: #e8f0fb; color: #1f4e79; }
     .resumen { grid-template-columns: minmax(220px, 300px) 1fr; }
     .puntaje { text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem; border-top: 6px solid var(--muted); }
     .puntaje .valor { font-size: 3.2rem; font-weight: 800; line-height: 1; }
@@ -274,7 +293,7 @@ export class ResultadosComponent implements OnInit {
   });
   protected readonly puedeEditarRecs = computed(() => {
     const e = this.ev();
-    return !!e && this.auth.puedeEditar() && e.estado !== 'CERRADA' && (this.auth.esAdmin() || e.evaluador.id === this.auth.usuario()?.id);
+    return !!e && this.auth.puedeEditar() && e.estado !== 'CERRADA' && e.estado !== 'CERTIFICADA' && (this.auth.esAdmin() || e.evaluador.id === this.auth.usuario()?.id);
   });
   protected readonly certificable = computed(() => {
     const e = this.ev();
@@ -351,7 +370,11 @@ export class ResultadosComponent implements OnInit {
     try {
       await this.api.descargar(`/reportes/evaluaciones/${this.id()}/certificado`, `certificado-${this.id()}.pdf`, 'POST');
       const correo = this.ev()?.finca.email;
-      this.toast.ok(correo ? `Certificado generado y enviado a ${correo}` : 'Certificado generado (la finca no tiene correo registrado)');
+      const yaCertificada = this.ev()?.estado === 'CERTIFICADA';
+      if (yaCertificada) this.toast.ok('Certificado descargado');
+      else this.toast.ok(correo ? `Certificado generado y enviado a ${correo}` : 'Certificado generado (la finca no tiene correo registrado)');
+      // El servidor dejó la evaluación en estado Certificada: se recarga para mostrarlo.
+      if (!yaCertificada) await this.cargar();
     } catch (e) {
       this.toast.error(ApiService.mensaje(e));
     }
@@ -361,9 +384,16 @@ export class ResultadosComponent implements OnInit {
     if (!confirm('Se reemplazarán las recomendaciones automáticas no revisadas. ¿Continuar?')) return;
     this.generando.set(true);
     try {
-      const res = await this.api.post<{ origen: string; recomendaciones: Recomendacion[] }>(`/evaluaciones/${this.id()}/recomendaciones/generar`);
+      const res = await this.api.post<{ origen: string; modelo: string | null; motivo: string | null; noRespaldadas: number; recomendaciones: Recomendacion[] }>(
+        `/evaluaciones/${this.id()}/recomendaciones/generar`,
+      );
       this.recomendaciones.set(res.recomendaciones);
-      this.toast.info(res.origen === 'IA' ? 'Recomendaciones generadas con IA' : 'Servicio de IA no disponible: se usaron recomendaciones por reglas');
+      if (res.origen === 'IA') {
+        const filtro = res.noRespaldadas ? ` · ${res.noRespaldadas} descartada(s) por no citar un numeral válido de la norma` : '';
+        this.toast.info(`Recomendaciones generadas con IA (${res.modelo})${filtro}`);
+      } else {
+        this.toast.info('Servicio de IA no disponible: se usaron recomendaciones por reglas');
+      }
     } catch (e) {
       this.toast.error(ApiService.mensaje(e));
     } finally {
@@ -396,8 +426,18 @@ export class ResultadosComponent implements OnInit {
     }
   }
 
+  /** Paso 3 - Aceptar sin cambios (queda registrado para medir la utilidad de la IA). */
+  async aceptarRec(r: Recomendacion) {
+    try {
+      const act = await this.api.post<Recomendacion>(`/recomendaciones/${r.id}/aceptar`);
+      this.recomendaciones.update((l) => l.map((x) => (x.id === r.id ? act : x)));
+    } catch (e) {
+      this.toast.error(ApiService.mensaje(e));
+    }
+  }
+
   async eliminarRec(r: Recomendacion) {
-    if (!confirm('¿Eliminar la recomendación?')) return;
+    if (!confirm(r.origen === 'MANUAL' ? '¿Eliminar la recomendación?' : '¿Descartar la recomendación? Quedará registrada como descartada.')) return;
     await this.api.delete(`/recomendaciones/${r.id}`);
     this.recomendaciones.update((l) => l.filter((x) => x.id !== r.id));
   }
@@ -408,6 +448,9 @@ export class ResultadosComponent implements OnInit {
     if (!responsable) return;
     const accion = await this.api.post<AccionMejora>(`/recomendaciones/${r.id}/accion`, { responsable });
     this.acciones.update((l) => [...l, accion]);
+    if (r.estadoRevision === 'PENDIENTE') {
+      this.recomendaciones.update((l) => l.map((x) => (x.id === r.id ? { ...x, estadoRevision: 'ACEPTADA', revisada: true } : x)));
+    }
     this.toast.ok('Acción agregada al plan de mejora');
   }
 

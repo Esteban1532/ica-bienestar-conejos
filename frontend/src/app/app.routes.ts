@@ -13,6 +13,11 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'inicio' },
       { path: 'inicio', title: 'Tablero', loadComponent: () => import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent) },
+      {
+        path: 'estadisticas',
+        title: 'Resultados estadísticos',
+        loadComponent: () => import('./features/estadisticas/estadisticas.component').then((m) => m.EstadisticasComponent),
+      },
       { path: 'fincas', title: 'Fincas', loadComponent: () => import('./features/fincas/fincas-lista.component').then((m) => m.FincasListaComponent) },
       {
         path: 'fincas/nueva',

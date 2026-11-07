@@ -1,5 +1,5 @@
 export type RolCodigo = 'ADMIN' | 'EVALUADOR' | 'CONSULTOR';
-export type EstadoEvaluacion = 'BORRADOR' | 'EN_PROCESO' | 'FINALIZADA' | 'VALIDADA' | 'CERRADA';
+export type EstadoEvaluacion = 'BORRADOR' | 'EN_PROCESO' | 'FINALIZADA' | 'VALIDADA' | 'CERRADA' | 'CERTIFICADA';
 export type TipoRespuesta = 'SI_NO' | 'UNICA' | 'MULTIPLE' | 'ESCALA' | 'NUMERICA' | 'TEXTO' | 'EVIDENCIA';
 export type Prioridad = 'ALTA' | 'MEDIA' | 'BAJA';
 
@@ -84,11 +84,15 @@ export interface Pregunta {
   ayuda?: string | null;
   tipo: TipoRespuesta;
   opciones?: Opcion[] | null;
-  config?: { min?: number; max?: number; optimoMin?: number; optimoMax?: number; unidad?: string } | null;
+  config?: { min?: number; max?: number; optimoMin?: number; optimoMax?: number; unidad?: string; estricto?: boolean } | null;
   peso: number;
   obligatoria: boolean;
   critica: boolean;
   recomendacion?: string | null;
+  /** Numeral de la Res. 205 de 2022 / Manual MN-IDP-05 que respalda el indicador. */
+  numeralNorma?: string | null;
+  /** HU-03 - Valor sin respaldo normativo: se muestra pero no afecta el puntaje. */
+  referenciaTecnica?: boolean;
   orden: number;
 }
 
@@ -135,6 +139,7 @@ export interface Hallazgo {
   dimension: string;
   puntaje: number;
   critica: boolean;
+  numeral?: string | null;
 }
 
 export interface Diagnostico {
@@ -143,7 +148,23 @@ export interface Diagnostico {
   incumplimientos: Hallazgo[];
   alertasCriticas: Hallazgo[];
   oportunidadesMejora: string[];
+  referenciasTecnicas?: Hallazgo[];
   resumen: string;
+}
+
+export type EstadoAnalisis = 'PENDIENTE' | 'APLICADA' | 'DESCARTADA';
+
+/** Paso 4 - Análisis de una foto de evidencia con IA. */
+export interface AnalisisEvidencia {
+  descripcion: string;
+  pertinente: boolean;
+  /** La foto se tomó en la granja con la instalación en uso (no es una imagen de catálogo). */
+  fotoDeCampo?: boolean;
+  sugerencia: { valor: string | number | string[]; etiqueta: string } | null;
+  justificacion: string;
+  confianza: 'ALTA' | 'MEDIA' | 'BAJA';
+  numeral: string | null;
+  hallazgos: { codigo: string; observacion: string }[];
 }
 
 export interface Evidencia {
@@ -153,6 +174,21 @@ export interface Evidencia {
   tamanoBytes: number;
   pregunta?: Pregunta | null;
   creadoEn: string;
+  analisisIa?: AnalisisEvidencia | null;
+  analisisModelo?: string | null;
+  analisisEstado?: EstadoAnalisis | null;
+  analizadoEn?: string | null;
+}
+
+/** Paso 4 - Uso de la IA sobre fotos y decisión del evaluador. */
+export interface MetricasFotos {
+  analizadas: number;
+  conSugerencia: number;
+  aplicadas: number;
+  descartadas: number;
+  pendientes: number;
+  tasaAplicacion: number;
+  modelos: Record<string, number>;
 }
 
 export interface Evaluacion {
@@ -182,6 +218,11 @@ export interface Recomendacion {
   prioridad: Prioridad;
   dimension: string | null;
   revisada: boolean;
+  /** Numeral de la norma que respalda la recomendación. */
+  numeral?: string | null;
+  /** Modelo de IA que la generó. */
+  modelo?: string | null;
+  estadoRevision?: 'PENDIENTE' | 'ACEPTADA' | 'EDITADA' | 'DESCARTADA' | 'NO_RESPALDADA';
 }
 
 export interface AccionMejora {
@@ -235,4 +276,76 @@ export interface Auditoria {
   entidadId: number | null;
   detalle: unknown;
   fecha: string;
+}
+
+/** HU-25 - Resultados estadísticos. */
+export interface ResumenEstadistico {
+  n: number;
+  media: number | null;
+  mediana: number | null;
+  desviacion: number | null;
+  minimo: number | null;
+  maximo: number | null;
+  cv: number | null;
+}
+
+export interface IndicadorCumplimiento {
+  codigo: string;
+  enunciado: string;
+  numeral: string | null;
+  critica: boolean;
+  referenciaTecnica: boolean;
+  evaluadas: number;
+  cumplen: number;
+  porcentaje: number;
+}
+
+export interface Estadisticas {
+  generado: string;
+  muestra: { evaluaciones: number; fincas: number; desde: string | null; hasta: string | null };
+  puntajeTotal: ResumenEstadistico;
+  histograma: { rango: string; cantidad: number }[];
+  niveles: { nivel: string; cantidad: number; porcentaje: number }[];
+  dimensiones: ({ nombre: string } & ResumenEstadistico)[];
+  libertades: ({ numero: number; nombre: string; dimensiones: string[] } & ResumenEstadistico)[];
+  indicadores: {
+    evaluados: number;
+    cumplimientoPromedio: number;
+    menorCumplimiento: IndicadorCumplimiento[];
+    mayorCumplimiento: IndicadorCumplimiento[];
+    referenciasTecnicas: IndicadorCumplimiento[];
+    todos: IndicadorCumplimiento[];
+  };
+  alertasCriticas: {
+    evaluacionesConAlertas: number;
+    porcentaje: number;
+    frecuentes: { codigo: string; enunciado: string; numeral: string | null; veces: number }[];
+  };
+  porTipoProductor: ({ nombre: string } & ResumenEstadistico)[];
+  porSistemaProductivo: ({ nombre: string } & ResumenEstadistico)[];
+  porMunicipio: ({ nombre: string } & ResumenEstadistico)[];
+  correlacionInventario: { r: number | null; interpretacion: string; pares: number };
+  ia: MetricasIa;
+  fotos?: MetricasFotos;
+}
+
+/** Paso 3 - Decisiones del evaluador sobre recomendaciones automáticas. */
+export interface DecisionesRecomendaciones {
+  generadas: number;
+  pendientes: number;
+  aceptadas: number;
+  editadas: number;
+  descartadas: number;
+  revisadas: number;
+  tasaAceptacion: number;
+  tasaUtilidad: number;
+  conNumeral: number;
+}
+
+export interface MetricasIa {
+  ia: DecisionesRecomendaciones;
+  reglas: DecisionesRecomendaciones;
+  manuales: number;
+  control: { propuestasIa: number; noRespaldadas: number; tasaRespaldo: number };
+  modelos: Record<string, number>;
 }

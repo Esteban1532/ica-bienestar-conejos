@@ -15,6 +15,7 @@ interface ItemMenu {
 
 const MENU: ItemMenu[] = [
   { ruta: '/inicio', texto: 'Tablero', icono: '▦' },
+  { ruta: '/estadisticas', texto: 'Estadísticas', icono: '∑' },
   { ruta: '/fincas', texto: 'Fincas', icono: '⌂' },
   { ruta: '/evaluaciones', texto: 'Evaluaciones', icono: '✓' },
   { ruta: '/parametrizacion', texto: 'Parametrización', icono: '⚙', roles: ['ADMIN'] },

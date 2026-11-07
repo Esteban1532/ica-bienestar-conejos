@@ -17,7 +17,7 @@ const TIPOS: { valor: TipoRespuesta; texto: string }[] = [
 type PreguntaEditable = Omit<Pregunta, 'id' | 'opciones' | 'config'> & {
   id?: number;
   opciones: Opcion[];
-  config: { min?: number; max?: number; optimoMin?: number; optimoMax?: number; unidad?: string };
+  config: { min?: number; max?: number; optimoMin?: number; optimoMax?: number; unidad?: string; estricto?: boolean };
 };
 
 /**
@@ -102,6 +102,8 @@ type PreguntaEditable = Omit<Pregunta, 'id' | 'opciones' | 'config'> & {
                         {{ p.enunciado }}
                         @if (p.critica) {<span class="badge badge-danger">Crítica</span>}
                         @if (!p.obligatoria) {<span class="badge">Opcional</span>}
+                        @if (p.referenciaTecnica) {<span class="badge">Ref. técnica</span>}
+                        @if (p.numeralNorma) {<span class="badge badge-norma">Num. {{ p.numeralNorma }}</span>}
                       </td>
                       <td>{{ nombreTipo(p.tipo) }}</td>
                       <td>{{ p.peso }}</td>
@@ -133,6 +135,7 @@ type PreguntaEditable = Omit<Pregunta, 'id' | 'opciones' | 'config'> & {
             <select id="pt" [(ngModel)]="p.tipo">@for (t of tipos; track t.valor) {<option [value]="t.valor">{{ t.texto }}</option>}</select>
           </div>
           <div class="field"><label for="pp">Peso</label><input id="pp" type="number" min="0" step="0.1" [(ngModel)]="p.peso" /></div>
+          <div class="field"><label for="pn">Numeral de la norma</label><input id="pn" [(ngModel)]="p.numeralNorma" placeholder="Ej.: 8 f" /></div>
           <div class="field full"><label for="pe">Enunciado *</label><textarea id="pe" rows="2" [(ngModel)]="p.enunciado"></textarea></div>
           <div class="field full"><label for="pa">Ayuda para el evaluador</label><input id="pa" [(ngModel)]="p.ayuda" /></div>
 
@@ -158,10 +161,14 @@ type PreguntaEditable = Omit<Pregunta, 'id' | 'opciones' | 'config'> & {
             <div class="field"><label for="omin">Óptimo mínimo</label><input id="omin" type="number" [(ngModel)]="p.config.optimoMin" /></div>
             <div class="field"><label for="omax">Óptimo máximo</label><input id="omax" type="number" [(ngModel)]="p.config.optimoMax" /></div>
             <div class="field"><label for="un">Unidad</label><input id="un" [(ngModel)]="p.config.unidad" /></div>
+            <label class="check"><input type="checkbox" [(ngModel)]="p.config.estricto" /> Valor normativo estricto (fuera del rango puntúa 0)</label>
           }
           <div class="field full"><label for="pr">Recomendación base (si se incumple)</label><textarea id="pr" rows="2" [(ngModel)]="p.recomendacion"></textarea></div>
           <label class="check"><input type="checkbox" [(ngModel)]="p.obligatoria" /> Obligatoria</label>
           <label class="check"><input type="checkbox" [(ngModel)]="p.critica" /> Crítica (genera alerta)</label>
+          <label class="check" title="La norma no fija el valor: se muestra en el diagnóstico pero no afecta el puntaje">
+            <input type="checkbox" [(ngModel)]="p.referenciaTecnica" (ngModelChange)="alCambiarReferencia(p, $event)" /> Referencia técnica (sin respaldo normativo)
+          </label>
         </div>
         <div class="row" style="margin-top:1rem">
           <span class="spacer"></span>
@@ -178,6 +185,7 @@ type PreguntaEditable = Omit<Pregunta, 'id' | 'opciones' | 'config'> & {
     .titulo { flex: 1; font-weight: 700; font-size: 1.05rem; min-width: 200px; }
     .desc { margin-bottom: .75rem; }
     .peso { width: 80px; display: inline-block; }
+    .badge-norma { background: #e8f0fb; color: #1f4e79; }
     .grow { flex: 1; min-width: 180px; }
     .criterio { border-left: 3px solid var(--primary-soft); padding: .6rem 0 .6rem .9rem; margin-bottom: .75rem; }
     .preguntas { margin: .5rem 0; font-size: .9rem; }
@@ -296,9 +304,16 @@ export class ParametrizacionComponent implements OnInit {
             obligatoria: true,
             critica: false,
             recomendacion: '',
+            numeralNorma: '',
+            referenciaTecnica: false,
             orden: criterio.preguntas.length + 1,
           },
     );
+  }
+
+  /** HU-03 - Una referencia técnica no puntúa: se sugiere peso 0. */
+  protected alCambiarReferencia(p: PreguntaEditable, valor: boolean) {
+    if (valor) p.peso = 0;
   }
 
   async guardarPregunta() {
@@ -316,6 +331,8 @@ export class ParametrizacionComponent implements OnInit {
       obligatoria: p.obligatoria,
       critica: p.critica,
       recomendacion: p.recomendacion || undefined,
+      numeralNorma: p.numeralNorma || undefined,
+      referenciaTecnica: !!p.referenciaTecnica,
       orden: p.orden,
     };
     await this.ejecutar(async () => {

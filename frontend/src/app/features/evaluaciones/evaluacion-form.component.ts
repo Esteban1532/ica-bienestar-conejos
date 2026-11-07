@@ -4,10 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
-import { Dimension, Evaluacion, Evidencia, Pregunta } from '../../core/models';
+import { Dimension, EstadoAnalisis, Evaluacion, Evidencia, Pregunta } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { EstadoBadgeComponent } from '../../shared/badges.component';
 import { PreguntaInputComponent } from '../../shared/pregunta-input.component';
+import { AnalisisFotoComponent } from './analisis-foto.component';
 
 interface EstadoRespuesta {
   valor: unknown;
@@ -22,7 +23,7 @@ const AUTOGUARDADO_MS = 60_000;
  */
 @Component({
   selector: 'app-evaluacion-form',
-  imports: [FormsModule, RouterLink, DatePipe, EstadoBadgeComponent, PreguntaInputComponent],
+  imports: [FormsModule, RouterLink, DatePipe, EstadoBadgeComponent, PreguntaInputComponent, AnalisisFotoComponent],
   template: `
     @if (ev(); as e) {
       <div class="page-header">
@@ -85,24 +86,39 @@ const AUTOGUARDADO_MS = 60_000;
                       <span class="codigo">{{ p.codigo }}</span>
                       <span>{{ p.enunciado }}@if (p.obligatoria) {<span class="req" aria-label="obligatoria">*</span>}</span>
                       @if (p.critica) {<span class="badge badge-danger" title="Su incumplimiento genera alerta crítica">Crítica</span>}
+                      @if (p.referenciaTecnica) {<span class="badge" title="Valor sin respaldo normativo: se informa pero no afecta el puntaje">Ref. técnica</span>}
+                      @if (p.numeralNorma) {<span class="badge badge-norma" title="Numeral de la Res. 205 de 2022 / Manual MN-IDP-05">Num. {{ p.numeralNorma }}</span>}
                     </div>
                     @if (p.ayuda) {<p class="hint small muted">{{ p.ayuda }}</p>}
 
-                    @if (p.tipo === 'EVIDENCIA') {
+                    @if (p.tipo !== 'EVIDENCIA') {
+                      <app-pregunta-input [pregunta]="p" [valor]="r(p.id).valor" (valorChange)="cambiar(p.id, $event)" [soloLectura]="!editable()" />
+                    }
+                    @if (p.tipo === 'EVIDENCIA' || evidenciasDe(p.id).length || editable()) {
                       <div class="evidencias">
                         @for (x of evidenciasDe(p.id); track x.id) {
                           <span class="chip">📎 {{ x.nombreOriginal }}
+                            @if (editable() && esImagen(x) && !x.analisisIa) {
+                              <button type="button" class="ia" (click)="analizar(x)" [disabled]="analizando().has(x.id)">{{ analizando().has(x.id) ? 'Analizando…' : '✨ Analizar con IA' }}</button>
+                            }
                             @if (editable()) {<button type="button" (click)="eliminarEvidencia(x)" aria-label="Eliminar archivo">✕</button>}
                           </span>
                         }
                         @if (editable()) {
-                          <label class="btn btn-sm">⬆ Adjuntar archivo
-                            <input type="file" class="sr-only" accept="image/*,application/pdf,video/mp4,video/webm,.docx" (change)="subir($event, p)" />
-                          </label>
+                          @if (p.tipo === 'EVIDENCIA') {
+                            <label class="btn btn-sm">⬆ Adjuntar archivo
+                              <input type="file" class="sr-only" accept="image/*,application/pdf,video/mp4,video/webm,.docx" (change)="subir($event, p)" />
+                            </label>
+                          } @else {
+                            <label class="btn btn-sm btn-ghost foto" title="Adjunte una foto y la IA sugiere la respuesta">📷 Foto
+                              <input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" (change)="subir($event, p)" />
+                            </label>
+                          }
                         }
                       </div>
-                    } @else {
-                      <app-pregunta-input [pregunta]="p" [valor]="r(p.id).valor" (valorChange)="cambiar(p.id, $event)" [soloLectura]="!editable()" />
+                    }
+                    @for (x of analizadasDe(p.id); track x.id) {
+                      <app-analisis-foto [evidencia]="x" [editable]="editable()" (decidir)="decidir(x, $event)" />
                     }
 
                     <details class="obs" [open]="!!r(p.id).observacion">
@@ -135,7 +151,13 @@ const AUTOGUARDADO_MS = 60_000;
               <div class="field">
                 <span class="small muted">Evidencias generales de la visita</span>
                 <div class="evidencias">
-                  @for (x of evidenciasDe(null); track x.id) {<span class="chip">📎 {{ x.nombreOriginal }}</span>}
+                  @for (x of evidenciasDe(null); track x.id) {
+                    <span class="chip">📎 {{ x.nombreOriginal }}
+                      @if (editable() && esImagen(x) && !x.analisisIa) {
+                        <button type="button" class="ia" (click)="analizar(x)" [disabled]="analizando().has(x.id)">{{ analizando().has(x.id) ? 'Analizando…' : '✨ Analizar con IA' }}</button>
+                      }
+                    </span>
+                  }
                   @if (editable()) {
                     <label class="btn btn-sm">⬆ Adjuntar archivo
                       <input type="file" class="sr-only" accept="image/*,application/pdf,video/mp4,video/webm,.docx" (change)="subir($event, null)" />
@@ -143,6 +165,9 @@ const AUTOGUARDADO_MS = 60_000;
                   }
                 </div>
               </div>
+              @for (x of analizadasDe(null); track x.id) {
+                <app-analisis-foto [evidencia]="x" [editable]="editable()" (decidir)="decidir(x, $event)" (irA)="irACodigo($event)" />
+              }
               @if (editable()) {
                 <p class="small muted">Al finalizar se calcularán los puntajes, el diagnóstico y las recomendaciones. La evaluación quedará bloqueada para edición.</p>
                 <button class="btn btn-accent" type="button" (click)="finalizar()" [disabled]="faltantes().length > 0 || finalizando()">
@@ -184,6 +209,7 @@ const AUTOGUARDADO_MS = 60_000;
     .pregunta.falta { background: var(--accent-soft); margin: 0 -.6rem; padding: .9rem .6rem; border-radius: 8px; }
     .enunciado { display: flex; gap: .5rem; align-items: baseline; font-weight: 600; margin-bottom: .5rem; flex-wrap: wrap; }
     .codigo { color: var(--muted); font-size: .8rem; min-width: 1.8rem; }
+    .badge-norma { background: #e8f0fb; color: #1f4e79; white-space: nowrap; }
     .req { color: var(--danger); margin-left: .15rem; }
     .hint { margin: -.3rem 0 .5rem; }
     .obs { margin-top: .5rem; }
@@ -192,6 +218,10 @@ const AUTOGUARDADO_MS = 60_000;
     .evidencias { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
     .chip { display: inline-flex; align-items: center; gap: .3rem; background: #eef2ee; border-radius: 999px; padding: .2rem .6rem; font-size: .85rem; }
     .chip button { border: none; background: none; cursor: pointer; color: var(--danger); }
+    .chip button.ia { color: var(--primary); font-weight: 600; font-size: .8rem; }
+    .chip button.ia:disabled { color: var(--muted); cursor: wait; }
+    .evidencias { margin-top: .4rem; }
+    .foto { font-size: .8rem; }
     .navegacion { margin-top: 1rem; }
     @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .pasos { position: static; } }
   `,
@@ -207,6 +237,8 @@ export class EvaluacionFormComponent implements OnInit, OnDestroy {
   protected readonly seccion = signal(0);
   protected readonly respuestas = signal<Record<number, EstadoRespuesta>>({});
   protected readonly evidencias = signal<Evidencia[]>([]);
+  /** Paso 4 - Fotos que se están analizando con IA. */
+  protected readonly analizando = signal<Set<number>>(new Set());
   protected readonly ultimoGuardado = signal<string | null>(null);
   protected readonly guardando = signal(false);
   protected readonly finalizando = signal(false);
@@ -272,6 +304,55 @@ export class EvaluacionFormComponent implements OnInit, OnDestroy {
 
   protected evidenciasDe(preguntaId: number | null) {
     return this.evidencias().filter((e) => (e.pregunta?.id ?? null) === preguntaId);
+  }
+
+  protected analizadasDe(preguntaId: number | null) {
+    return this.evidenciasDe(preguntaId).filter((e) => !!e.analisisIa);
+  }
+
+  protected esImagen(x: Evidencia) {
+    return /^image\/(jpeg|png|webp)$/.test(x.mimeType);
+  }
+
+  /** Paso 4 - Pide a la IA el análisis de una foto de evidencia. */
+  async analizar(x: Evidencia) {
+    this.analizando.update((s) => new Set(s).add(x.id));
+    try {
+      const res = await this.api.post<Evidencia>(`/evaluaciones/evidencias/${x.id}/analizar`);
+      this.evidencias.update((l) => l.map((e) => (e.id === x.id ? { ...e, ...res, pregunta: x.pregunta } : e)));
+      const a = res.analisisIa;
+      if (x.pregunta && a && !a.sugerencia) this.toast.info('La IA analizó la foto, pero no pudo sugerir una respuesta.');
+    } catch (e) {
+      this.toast.error(ApiService.mensaje(e));
+    } finally {
+      this.analizando.update((s) => {
+        const n = new Set(s);
+        n.delete(x.id);
+        return n;
+      });
+    }
+  }
+
+  /** Paso 4 - El evaluador aplica o descarta la sugerencia; al aplicarla, la respuesta queda guardada en el servidor. */
+  async decidir(x: Evidencia, estado: EstadoAnalisis) {
+    try {
+      await this.api.post(`/evaluaciones/evidencias/${x.id}/analisis`, { estado });
+      this.evidencias.update((l) => l.map((e) => (e.id === x.id ? { ...e, analisisEstado: estado } : e)));
+      const sugerencia = x.analisisIa?.sugerencia;
+      if (estado === 'APLICADA' && x.pregunta && sugerencia) {
+        const pid = x.pregunta.id;
+        this.respuestas.update((m) => ({ ...m, [pid]: { ...this.r(pid), valor: sugerencia.valor } }));
+        this.toast.ok(`Respuesta aplicada: ${sugerencia.etiqueta}`);
+      }
+    } catch (e) {
+      this.toast.error(ApiService.mensaje(e));
+    }
+  }
+
+  /** Desde una foto general, salta al indicador observado. */
+  protected irACodigo(codigo: string) {
+    const p = this.todas().find((q) => q.codigo === codigo);
+    if (p) this.irAPregunta(p.id);
   }
 
   protected cambiar(id: number, valor: unknown) {
@@ -343,8 +424,8 @@ export class EvaluacionFormComponent implements OnInit, OnDestroy {
     try {
       const evidencia = await this.api.post<Evidencia>(`/evaluaciones/${this.id()}/evidencias`, datos);
       this.evidencias.update((l) => [...l, { ...evidencia, pregunta }]);
-      if (pregunta) this.respuestas.update((m) => ({ ...m, [pregunta.id]: { ...this.r(pregunta.id), valor: this.evidenciasDe(pregunta.id).length } }));
-      this.toast.ok('Evidencia cargada');
+      if (pregunta?.tipo === 'EVIDENCIA') this.respuestas.update((m) => ({ ...m, [pregunta.id]: { ...this.r(pregunta.id), valor: this.evidenciasDe(pregunta.id).length } }));
+      this.toast.ok(pregunta && pregunta.tipo !== 'EVIDENCIA' ? 'Foto cargada. Puede analizarla con IA.' : 'Evidencia cargada');
     } catch (e) {
       this.toast.error(ApiService.mensaje(e));
     } finally {
@@ -356,7 +437,7 @@ export class EvaluacionFormComponent implements OnInit, OnDestroy {
     if (!confirm(`¿Eliminar "${x.nombreOriginal}"?`)) return;
     await this.api.delete(`/evaluaciones/evidencias/${x.id}`);
     this.evidencias.update((l) => l.filter((e) => e.id !== x.id));
-    if (x.pregunta) this.respuestas.update((m) => ({ ...m, [x.pregunta!.id]: { ...this.r(x.pregunta!.id), valor: this.evidenciasDe(x.pregunta!.id).length } }));
+    if (x.pregunta?.tipo === 'EVIDENCIA') this.respuestas.update((m) => ({ ...m, [x.pregunta!.id]: { ...this.r(x.pregunta!.id), valor: this.evidenciasDe(x.pregunta!.id).length } }));
   }
 
   /** RF17 / RF20 - Finaliza: el servidor valida obligatorios y calcula resultados. */

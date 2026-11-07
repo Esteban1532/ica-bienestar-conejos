@@ -7,6 +7,7 @@ const ESTADOS: Record<EstadoEvaluacion, { texto: string; clase: string }> = {
   FINALIZADA: { texto: 'Finalizada', clase: 'badge-warn' },
   VALIDADA: { texto: 'Validada', clase: 'badge-ok' },
   CERRADA: { texto: 'Cerrada', clase: 'badge-primary' },
+  CERTIFICADA: { texto: 'Certificada', clase: 'badge-ok' },
 };
 
 /** RF36 - Etiqueta visual del estado de una evaluación. */
