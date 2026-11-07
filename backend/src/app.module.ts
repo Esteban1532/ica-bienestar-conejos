@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { databaseConfig } from './database/database.config';
+import { DatosDemoService } from './database/datos-demo.service';
 import { SeedService } from './database/seed.service';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -36,6 +37,7 @@ import { UsuariosModule } from './modules/usuarios/usuarios.module';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     SeedService,
+    DatosDemoService,
   ],
 })
 export class AppModule {}

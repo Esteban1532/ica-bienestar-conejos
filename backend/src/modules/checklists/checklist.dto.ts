@@ -105,7 +105,7 @@ export class PreguntaDto {
 
   @IsOptional()
   @IsObject()
-  config?: Record<string, number | string>;
+  config?: Record<string, number | string | boolean>;
 
   @IsOptional()
   @IsNumber()
@@ -123,6 +123,14 @@ export class PreguntaDto {
   @IsOptional()
   @IsString()
   recomendacion?: string;
+
+  @IsOptional()
+  @IsString()
+  numeralNorma?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  referenciaTecnica?: boolean;
 
   @IsOptional()
   @IsInt()

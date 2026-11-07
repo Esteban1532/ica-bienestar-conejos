@@ -17,6 +17,8 @@ export interface ConfigRespuesta {
   optimoMin?: number;
   optimoMax?: number;
   unidad?: string;
+  /** Mínimo o máximo normativo: fuera del rango la respuesta puntúa 0 (sin penalización proporcional). */
+  estricto?: boolean;
 }
 
 /** RF10 / RF12 - Indicador evaluable (pregunta) con su tipo de respuesta. */
@@ -52,6 +54,17 @@ export class Pregunta extends BaseEntity {
   /** RF23 - Si se incumple genera una alerta crítica. */
   @Column({ default: false })
   critica: boolean;
+
+  /** Numeral de la Resolución 205 de 2022 / Manual MN-IDP-05 que respalda el indicador. */
+  @Column({ type: 'varchar', length: 60, nullable: true })
+  numeralNorma: string | null;
+
+  /**
+   * HU-03 - Valor técnico sin respaldo normativo (la norma deja el valor a la metodología del ICA).
+   * Se muestra en el diagnóstico como referencia, pero no afecta el puntaje ni genera alertas.
+   */
+  @Column({ default: false })
+  referenciaTecnica: boolean;
 
   /** Recomendación base usada cuando la IA no está disponible (RNF26). */
   @Column({ type: 'text', nullable: true })
