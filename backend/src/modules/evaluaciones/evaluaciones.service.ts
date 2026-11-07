@@ -1,4 +1,11 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'fs';
 import { In, Repository } from 'typeorm';
@@ -10,7 +17,17 @@ import { ChecklistsService } from '../checklists/checklists.service';
 import { Pregunta } from '../checklists/pregunta.entity';
 import { FincasService } from '../fincas/fincas.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { IaService } from '../recomendaciones/ia.service';
 import { RecomendacionesService } from '../recomendaciones/recomendaciones.service';
+import {
+  EstadoAnalisis,
+  MAX_BYTES_IMAGEN,
+  MIME_IMAGEN,
+  normalizarAnalisisGeneral,
+  normalizarAnalisisPregunta,
+  promptFotoGeneral,
+  promptFotoPregunta,
+} from '../recomendaciones/vision';
 import { CambioEstadoDto, CrearEvaluacionDto, FiltroEvaluaciones, GuardarRespuestasDto } from './evaluacion.dto';
 import { Evaluacion } from './evaluacion.entity';
 import { Evidencia } from './evidencia.entity';
@@ -34,6 +51,7 @@ export class EvaluacionesService {
     private readonly recomendaciones: RecomendacionesService,
     private readonly notificaciones: NotificacionesService,
     private readonly auditoria: AuditoriaService,
+    private readonly ia: IaService,
   ) {}
 
   /** RF28 / RF33 - Historial con filtros. El alcance depende del rol (RNF07). */
@@ -47,7 +65,7 @@ export class EvaluacionesService {
       .orderBy('e.fechaVisita', 'DESC');
     if (user.rol === RolCodigo.EVALUADOR) qb.andWhere('evaluador.id = :uid', { uid: user.id });
     if (user.rol === RolCodigo.CONSULTOR) {
-      qb.andWhere('e.estado IN (:...pub)', { pub: [EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA] });
+      qb.andWhere('e.estado IN (:...pub)', { pub: [EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA, EstadoEvaluacion.CERTIFICADA] });
     }
     if (filtro.fincaId) qb.andWhere('finca.id = :f', { f: filtro.fincaId });
     if (filtro.especieId) qb.andWhere('especie.id = :es', { es: filtro.especieId });
@@ -207,6 +225,21 @@ export class EvaluacionesService {
     return this.detalle(id, user);
   }
 
+  /** RF38 - Al emitir el certificado, la evaluación pasa a Certificada (estado final) y se avisa al evaluador. */
+  async marcarCertificada(id: number, codigo: string, user: UsuarioActual) {
+    const ev = await this.obtener(id, user);
+    const anterior = ev.estado;
+    await this.repo.update(id, { estado: EstadoEvaluacion.CERTIFICADA });
+    await this.auditoria.registrar(user.id, 'CERTIFICADA', 'Evaluacion', id, { de: anterior, a: EstadoEvaluacion.CERTIFICADA, codigo });
+    await this.notificaciones.notificar(
+      ev.evaluador.id,
+      `Evaluación #${id}: certificada`,
+      `La finca ${ev.finca.nombre} cumplió y recibió el certificado ${codigo}.`,
+      `/evaluaciones/${id}`,
+      true,
+    );
+  }
+
   /** RF19 - Asocia un archivo de evidencia a la evaluación (y opcionalmente a una pregunta). */
   async agregarEvidencia(id: number, archivo: Express.Multer.File, preguntaId: number | undefined, user: UsuarioActual) {
     const ev = await this.obtenerEditable(id, user);
@@ -240,6 +273,64 @@ export class EvaluacionesService {
     await fs.unlink(evidencia.ruta).catch(() => undefined);
     if (evidencia.pregunta) await this.sincronizarPreguntaEvidencia(ev, evidencia.pregunta.id);
     return { eliminado: true };
+  }
+
+  /**
+   * Paso 4 - Analiza una foto de evidencia con Gemini. Si la foto está asociada a un indicador, la IA describe lo
+   * que se ve y sugiere la respuesta (validada contra las opciones de la pregunta); si es una foto general, señala
+   * qué indicadores del checklist se observan. El resultado queda PENDIENTE hasta que el evaluador decide.
+   */
+  async analizarEvidencia(evidenciaId: number, user: UsuarioActual) {
+    const evidencia = await this.obtenerEvidencia(evidenciaId, user);
+    const ev = await this.obtenerEditable(evidencia.evaluacion.id, user);
+    if (!MIME_IMAGEN.test(evidencia.mimeType)) throw new BadRequestException('Solo se pueden analizar fotos (JPG, PNG o WEBP)');
+    if (evidencia.tamanoBytes > MAX_BYTES_IMAGEN) throw new BadRequestException('La foto supera 15 MB; reduzca su tamaño para analizarla');
+    if (!this.ia.disponible) throw new ServiceUnavailableException('La IA no está configurada (falta GEMINI_API_KEY)');
+    const imagen = await fs.readFile(evidencia.ruta).catch(() => {
+      throw new NotFoundException('No se encontró el archivo de la evidencia en el servidor');
+    });
+    const preguntas = await this.preguntasDe(ev.checklist.id);
+    const pregunta = evidencia.pregunta ? (preguntas.get(evidencia.pregunta.id) ?? evidencia.pregunta) : null;
+    const indicadores = [...preguntas.values()]
+      .filter((p) => p.codigo)
+      .map((p) => ({ codigo: p.codigo, enunciado: p.enunciado }));
+    const prompt = pregunta ? promptFotoPregunta(pregunta, ev.especie.nombre) : promptFotoGeneral(indicadores, ev.especie.nombre);
+    const r = await this.ia.analizarImagen(prompt, imagen, evidencia.mimeType);
+    if (!r) throw new ServiceUnavailableException(`No fue posible analizar la foto: ${this.ia.ultimoError ?? 'sin respuesta de la IA'}`);
+    evidencia.analisisIa = pregunta ? normalizarAnalisisPregunta(r.datos, pregunta) : normalizarAnalisisGeneral(r.datos, indicadores);
+    evidencia.analisisModelo = r.modelo;
+    evidencia.analisisEstado = EstadoAnalisis.PENDIENTE;
+    evidencia.analizadoEn = new Date();
+    const { evaluacion: _e, ...datos } = evidencia;
+    await this.evidencias.save(datos);
+    await this.auditoria.registrar(user.id, 'ANALIZAR_EVIDENCIA_IA', 'Evaluacion', ev.id, {
+      evidencia: evidencia.id,
+      modelo: r.modelo,
+      sugerencia: evidencia.analisisIa.sugerencia?.valor ?? null,
+    });
+    return datos;
+  }
+
+  /**
+   * Paso 4 - El evaluador aplica o descarta el análisis. Al aplicarlo, la respuesta sugerida se guarda en la
+   * pregunta como si la hubiera registrado él (el evaluador puede cambiarla después).
+   */
+  async decidirAnalisis(evidenciaId: number, estado: EstadoAnalisis, user: UsuarioActual) {
+    if (![EstadoAnalisis.APLICADA, EstadoAnalisis.DESCARTADA].includes(estado)) {
+      throw new BadRequestException('La decisión debe ser APLICADA o DESCARTADA');
+    }
+    const evidencia = await this.obtenerEvidencia(evidenciaId, user);
+    const ev = await this.obtenerEditable(evidencia.evaluacion.id, user);
+    if (!evidencia.analisisIa) throw new BadRequestException('La foto no tiene un análisis de IA');
+    const sugerencia = evidencia.analisisIa.sugerencia;
+    if (estado === EstadoAnalisis.APLICADA && evidencia.pregunta && sugerencia) {
+      await this.guardarRespuestas(ev.id, { respuestas: [{ preguntaId: evidencia.pregunta.id, valor: sugerencia.valor }] }, user);
+    }
+    evidencia.analisisEstado = estado;
+    const { evaluacion: _e, ...datos } = evidencia;
+    await this.evidencias.save(datos);
+    await this.auditoria.registrar(user.id, 'DECIDIR_ANALISIS_IA', 'Evaluacion', ev.id, { evidencia: evidencia.id, estado });
+    return datos;
   }
 
   /** RF29 - Comparación de varias evaluaciones (misma finca) por dimensión. */
@@ -337,7 +428,7 @@ export class EvaluacionesService {
     if (user.rol === RolCodigo.EVALUADOR && ev.evaluador.id !== user.id) {
       throw new ForbiddenException('Solo puede acceder a sus propias evaluaciones');
     }
-    if (user.rol === RolCodigo.CONSULTOR && ![EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA].includes(ev.estado)) {
+    if (user.rol === RolCodigo.CONSULTOR && ![EstadoEvaluacion.VALIDADA, EstadoEvaluacion.CERRADA, EstadoEvaluacion.CERTIFICADA].includes(ev.estado)) {
       throw new ForbiddenException('El consultor solo puede ver evaluaciones validadas');
     }
   }

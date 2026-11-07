@@ -66,6 +66,8 @@ export class MotorPuntajeService {
         const okMin = cfg.optimoMin ?? -Infinity;
         const okMax = cfg.optimoMax ?? Infinity;
         if (v >= okMin && v <= okMax) return 1;
+        // Valor normativo (p. ej., jaulas a mínimo 60 cm, numeral 8 f): fuera del rango no cumple.
+        if (cfg.estricto) return 0;
         // Fuera del rango óptimo: penalización proporcional a la desviación.
         const referencia = Math.abs(v < okMin ? okMin : okMax) || 1;
         const desviacion = v < okMin ? okMin - v : v - okMax;
@@ -90,6 +92,7 @@ export class MotorPuntajeService {
     const dimensiones: ResultadoDimension[] = [];
     const puntajesDimension: { valor: number | null; peso: number }[] = [];
     const incumplimientos: HallazgoDiagnostico[] = [];
+    const referenciasTecnicas: HallazgoDiagnostico[] = [];
     const fortalezas: string[] = [];
     const oportunidades: string[] = [];
 
@@ -98,17 +101,20 @@ export class MotorPuntajeService {
         const items = crit.preguntas.map((p) => ({ valor: puntajes.get(p.id) ?? null, peso: p.peso }));
         for (const p of crit.preguntas) {
           const pts = puntajes.get(p.id);
-          if (pts !== null && pts !== undefined && pts < UMBRAL_INCUMPLIMIENTO) {
-            incumplimientos.push({
-              preguntaId: p.id,
-              codigo: p.codigo,
-              enunciado: p.enunciado,
-              dimension: dim.nombre,
-              puntaje: round(pts * 100),
-              critica: p.critica,
-              recomendacionBase: p.recomendacion,
-            });
-          }
+          if (pts === null || pts === undefined || pts >= UMBRAL_INCUMPLIMIENTO) continue;
+          const hallazgo: HallazgoDiagnostico = {
+            preguntaId: p.id,
+            codigo: p.codigo,
+            enunciado: p.enunciado,
+            dimension: dim.nombre,
+            puntaje: round(pts * 100),
+            // HU-03 - Un valor sin respaldo normativo nunca genera alerta crítica.
+            critica: p.critica && !p.referenciaTecnica,
+            recomendacionBase: p.recomendacion,
+            numeral: p.numeralNorma ?? null,
+          };
+          // HU-03 - Los valores de referencia técnica se informan aparte y no cuentan como incumplimiento.
+          (p.referenciaTecnica ? referenciasTecnicas : incumplimientos).push(hallazgo);
         }
         return { criterioId: crit.id, nombre: crit.nombre, puntaje: promedioPonderado(items), peso: crit.peso };
       });
@@ -144,6 +150,7 @@ export class MotorPuntajeService {
         incumplimientos,
         alertasCriticas,
         oportunidadesMejora: oportunidades,
+        referenciasTecnicas,
         resumen:
           `Puntaje global ${total}/100 (${nivel}). ` +
           `${fortalezas.length} fortalezas, ${incumplimientos.length} incumplimientos` +

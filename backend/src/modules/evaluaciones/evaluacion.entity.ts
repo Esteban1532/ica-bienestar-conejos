@@ -23,6 +23,8 @@ export interface HallazgoDiagnostico {
   puntaje: number;
   critica: boolean;
   recomendacionBase: string | null;
+  /** Numeral de la norma que respalda el indicador (Res. 205/2022, Manual MN-IDP-05). */
+  numeral?: string | null;
 }
 
 /** RF22 - Diagnóstico estructurado generado automáticamente. */
@@ -32,6 +34,8 @@ export interface Diagnostico {
   incumplimientos: HallazgoDiagnostico[];
   alertasCriticas: HallazgoDiagnostico[];
   oportunidadesMejora: string[];
+  /** HU-03 - Indicadores de referencia técnica fuera del rango sugerido (no afectan el puntaje). */
+  referenciasTecnicas?: HallazgoDiagnostico[];
   resumen: string;
 }
 

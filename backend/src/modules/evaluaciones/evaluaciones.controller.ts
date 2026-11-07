@@ -20,6 +20,7 @@ import { CurrentUser, Roles, UsuarioActual } from '../../common/decorators';
 import { RolCodigo } from '../../common/enums';
 import { CambioEstadoDto, CrearEvaluacionDto, GuardarRespuestasDto } from './evaluacion.dto';
 import { EvaluacionesService } from './evaluaciones.service';
+import { EstadoAnalisis } from '../recomendaciones/vision';
 
 @Controller('evaluaciones')
 export class EvaluacionesController {
@@ -114,6 +115,24 @@ export class EvaluacionesController {
     res.setHeader('Content-Type', evidencia.mimeType);
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(evidencia.nombreOriginal)}"`);
     res.sendFile(resolve(evidencia.ruta));
+  }
+
+  /** Paso 4 - Análisis de una foto de evidencia con IA (sugerencia que el evaluador confirma). */
+  @Post('evidencias/:evidenciaId/analizar')
+  @Roles(RolCodigo.ADMIN, RolCodigo.EVALUADOR)
+  analizarEvidencia(@Param('evidenciaId', ParseIntPipe) evidenciaId: number, @CurrentUser() user: UsuarioActual) {
+    return this.service.analizarEvidencia(evidenciaId, user);
+  }
+
+  /** Paso 4 - Decisión del evaluador sobre el análisis: APLICADA o DESCARTADA. */
+  @Post('evidencias/:evidenciaId/analisis')
+  @Roles(RolCodigo.ADMIN, RolCodigo.EVALUADOR)
+  decidirAnalisis(
+    @Param('evidenciaId', ParseIntPipe) evidenciaId: number,
+    @Body('estado') estado: EstadoAnalisis,
+    @CurrentUser() user: UsuarioActual,
+  ) {
+    return this.service.decidirAnalisis(evidenciaId, estado, user);
   }
 
   @Delete('evidencias/:evidenciaId')

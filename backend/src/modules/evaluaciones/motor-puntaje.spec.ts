@@ -87,3 +87,34 @@ describe('MotorPuntajeService.calcular', () => {
     assert.equal(motor.clasificar(10, false), 'Crítico');
   });
 });
+
+describe('MotorPuntajeService - referencias técnicas (HU-03)', () => {
+  const referencia = pregunta(20, TipoRespuesta.NUMERICA, {
+    referenciaTecnica: true,
+    critica: true,
+    peso: 0,
+    config: { optimoMin: 0, optimoMax: 16 },
+    numeralNorma: '8 r',
+  });
+  const altura = pregunta(21, TipoRespuesta.NUMERICA, { config: { optimoMin: 60, estricto: true }, numeralNorma: '8 f' });
+  const checklist = {
+    dimensiones: [{ id: 1, nombre: 'Instalaciones', peso: 1, criterios: [{ id: 1, nombre: 'Alojamiento', peso: 1, preguntas: [referencia, altura] }] }],
+  } as unknown as Checklist;
+
+  it('un valor de referencia fuera de rango no baja el puntaje ni genera alerta', () => {
+    const r = motor.calcular(checklist, new Map([[20, 0], [21, 1]]));
+    assert.equal(r.puntajeTotal, 100);
+    assert.equal(r.diagnostico.alertasCriticas.length, 0);
+    assert.equal(r.diagnostico.incumplimientos.length, 0);
+    assert.deepEqual(r.diagnostico.referenciasTecnicas?.map((h) => h.codigo), ['P20']);
+  });
+
+  it('HU-02: una jaula a menos de 60 cm es incumplimiento e informa el numeral', () => {
+    assert.equal(motor.puntuar(altura, 70), 1);
+    assert.equal(motor.puntuar(altura, 60), 1);
+    // Mínimo normativo: estricto, cualquier valor menor puntúa 0 (sin penalización proporcional).
+    assert.equal(motor.puntuar(altura, 58), 0);
+    const r = motor.calcular(checklist, new Map([[20, 1], [21, 0]]));
+    assert.equal(r.diagnostico.incumplimientos[0].numeral, '8 f');
+  });
+});

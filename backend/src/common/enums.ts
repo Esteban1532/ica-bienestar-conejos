@@ -11,6 +11,8 @@ export enum EstadoEvaluacion {
   FINALIZADA = 'FINALIZADA',
   VALIDADA = 'VALIDADA',
   CERRADA = 'CERRADA',
+  /** RF38 - La finca cumplió y se emitió el certificado (estado final). */
+  CERTIFICADA = 'CERTIFICADA',
 }
 
 /** RF12 - Tipos de respuesta soportados por las preguntas del checklist. */
@@ -37,6 +39,18 @@ export enum OrigenRecomendacion {
   IA = 'IA',
   REGLAS = 'REGLAS',
   MANUAL = 'MANUAL',
+}
+
+/**
+ * Paso 3 de la IA - Qué hizo el evaluador con cada recomendación automática (para medir la utilidad de la IA).
+ * NO_RESPALDADA: la IA citó un numeral que no está en los hallazgos o no existe en la norma; el sistema la descarta.
+ */
+export enum EstadoRevision {
+  PENDIENTE = 'PENDIENTE',
+  ACEPTADA = 'ACEPTADA',
+  EDITADA = 'EDITADA',
+  DESCARTADA = 'DESCARTADA',
+  NO_RESPALDADA = 'NO_RESPALDADA',
 }
 
 export enum Prioridad {
