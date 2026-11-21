@@ -49,7 +49,8 @@ export class RecomendacionesService {
     if (!ev?.diagnostico) throw new NotFoundException('La evaluación aún no tiene diagnóstico');
     await this.completarNumerales(ev);
 
-    const deIa = await this.ia.recomendar(ev);
+    const ia = await this.ia.recomendar(ev);
+    const deIa = ia.recomendaciones;
     const origen = deIa ? OrigenRecomendacion.IA : OrigenRecomendacion.REGLAS;
     const generadas = deIa ?? this.porReglas(ev);
 
@@ -60,21 +61,20 @@ export class RecomendacionesService {
       estadoRevision: In([EstadoRevision.PENDIENTE, EstadoRevision.NO_RESPALDADA]),
       revisada: false,
     });
-    const modelo = deIa ? this.ia.ultimoModelo : null;
     await this.repo.save([
       ...generadas.map((r) =>
-        this.repo.create({ ...r, origen, modelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.PENDIENTE, evaluacion: { id: evaluacionId } }),
+        this.repo.create({ ...r, origen, modelo: ia.modelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.PENDIENTE, evaluacion: { id: evaluacionId } }),
       ),
       // Paso 2 - Las que citaron mal la norma se guardan como evidencia del control, pero no se muestran.
-      ...this.ia.ultimasNoRespaldadas.map((r) =>
-        this.repo.create({ ...r, origen: OrigenRecomendacion.IA, modelo: this.ia.ultimoModelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.NO_RESPALDADA, evaluacion: { id: evaluacionId } }),
+      ...ia.noRespaldadas.map((r) =>
+        this.repo.create({ ...r, origen: OrigenRecomendacion.IA, modelo: ia.modelo, textoOriginal: r.texto, estadoRevision: EstadoRevision.NO_RESPALDADA, evaluacion: { id: evaluacionId } }),
       ),
     ]);
     return {
       origen,
-      modelo,
-      motivo: deIa ? null : this.ia.ultimoError,
-      noRespaldadas: this.ia.ultimasNoRespaldadas.length,
+      modelo: ia.modelo,
+      motivo: deIa ? null : ia.error,
+      noRespaldadas: ia.noRespaldadas.length,
       recomendaciones: await this.listar(evaluacionId),
     };
   }

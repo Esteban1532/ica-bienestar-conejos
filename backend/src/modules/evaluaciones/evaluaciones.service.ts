@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import { In, Repository } from 'typeorm';
 import { UsuarioActual } from '../../common/decorators';
@@ -30,6 +31,7 @@ import {
 } from '../recomendaciones/vision';
 import { CambioEstadoDto, CrearEvaluacionDto, FiltroEvaluaciones, GuardarRespuestasDto } from './evaluacion.dto';
 import { Evaluacion } from './evaluacion.entity';
+import { guardadaEnBd, PREFIJO_BD } from './almacen-evidencias';
 import { Evidencia } from './evidencia.entity';
 import { MotorPuntajeService, NO_APLICA } from './motor-puntaje.service';
 import { Respuesta } from './respuesta.entity';
@@ -243,12 +245,20 @@ export class EvaluacionesService {
   /** RF19 - Asocia un archivo de evidencia a la evaluación (y opcionalmente a una pregunta). */
   async agregarEvidencia(id: number, archivo: Express.Multer.File, preguntaId: number | undefined, user: UsuarioActual) {
     const ev = await this.obtenerEditable(id, user);
+    if (preguntaId) {
+      const preguntas = await this.preguntasDe(ev.checklist.id);
+      if (!preguntas.has(preguntaId)) {
+        throw new BadRequestException('La pregunta no pertenece al checklist de la evaluación');
+      }
+    }
     const evidencia = await this.evidencias.save(
       this.evidencias.create({
         evaluacion: { id },
         pregunta: preguntaId ? { id: preguntaId } : null,
         nombreOriginal: archivo.originalname,
-        ruta: archivo.path,
+        // Sin ruta en disco = almacenamiento en memoria (EVIDENCIAS_EN_BD): el archivo se guarda en la base de datos.
+        ruta: archivo.path ?? `${PREFIJO_BD}${randomUUID()}`,
+        contenido: archivo.path ? null : archivo.buffer,
         mimeType: archivo.mimetype,
         tamanoBytes: archivo.size,
         subidoPor: { id: user.id },
@@ -256,7 +266,25 @@ export class EvaluacionesService {
     );
     if (preguntaId) await this.sincronizarPreguntaEvidencia(ev, preguntaId);
     await this.auditoria.registrar(user.id, 'SUBIR_EVIDENCIA', 'Evaluacion', id, { archivo: archivo.originalname });
-    return evidencia;
+    // El contenido binario no viaja en la respuesta.
+    const { contenido: _c, ...datos } = evidencia;
+    return datos;
+  }
+
+  /** Lee el archivo de una evidencia, esté en disco o en la base de datos. */
+  async leerArchivo(evidencia: Evidencia): Promise<Buffer> {
+    if (guardadaEnBd(evidencia.ruta)) {
+      const fila = await this.evidencias
+        .createQueryBuilder('e')
+        .addSelect('e.contenido')
+        .where('e.id = :id', { id: evidencia.id })
+        .getOne();
+      if (!fila?.contenido) throw new NotFoundException('No se encontró el archivo de la evidencia');
+      return Buffer.from(fila.contenido);
+    }
+    return fs.readFile(evidencia.ruta).catch(() => {
+      throw new NotFoundException('No se encontró el archivo de la evidencia en el servidor');
+    });
   }
 
   async obtenerEvidencia(evidenciaId: number, user: UsuarioActual) {
@@ -270,7 +298,7 @@ export class EvaluacionesService {
     const evidencia = await this.obtenerEvidencia(evidenciaId, user);
     const ev = await this.obtenerEditable(evidencia.evaluacion.id, user);
     await this.evidencias.delete(evidenciaId);
-    await fs.unlink(evidencia.ruta).catch(() => undefined);
+    if (!guardadaEnBd(evidencia.ruta)) await fs.unlink(evidencia.ruta).catch(() => undefined);
     if (evidencia.pregunta) await this.sincronizarPreguntaEvidencia(ev, evidencia.pregunta.id);
     return { eliminado: true };
   }
@@ -286,9 +314,7 @@ export class EvaluacionesService {
     if (!MIME_IMAGEN.test(evidencia.mimeType)) throw new BadRequestException('Solo se pueden analizar fotos (JPG, PNG o WEBP)');
     if (evidencia.tamanoBytes > MAX_BYTES_IMAGEN) throw new BadRequestException('La foto supera 15 MB; reduzca su tamaño para analizarla');
     if (!this.ia.disponible) throw new ServiceUnavailableException('La IA no está configurada (falta GEMINI_API_KEY)');
-    const imagen = await fs.readFile(evidencia.ruta).catch(() => {
-      throw new NotFoundException('No se encontró el archivo de la evidencia en el servidor');
-    });
+    const imagen = await this.leerArchivo(evidencia);
     const preguntas = await this.preguntasDe(ev.checklist.id);
     const pregunta = evidencia.pregunta ? (preguntas.get(evidencia.pregunta.id) ?? evidencia.pregunta) : null;
     const indicadores = [...preguntas.values()]
@@ -296,7 +322,7 @@ export class EvaluacionesService {
       .map((p) => ({ codigo: p.codigo, enunciado: p.enunciado }));
     const prompt = pregunta ? promptFotoPregunta(pregunta, ev.especie.nombre) : promptFotoGeneral(indicadores, ev.especie.nombre);
     const r = await this.ia.analizarImagen(prompt, imagen, evidencia.mimeType);
-    if (!r) throw new ServiceUnavailableException(`No fue posible analizar la foto: ${this.ia.ultimoError ?? 'sin respuesta de la IA'}`);
+    if ('error' in r) throw new ServiceUnavailableException(`No fue posible analizar la foto: ${r.error || 'sin respuesta de la IA'}`);
     evidencia.analisisIa = pregunta ? normalizarAnalisisPregunta(r.datos, pregunta) : normalizarAnalisisGeneral(r.datos, indicadores);
     evidencia.analisisModelo = r.modelo;
     evidencia.analisisEstado = EstadoAnalisis.PENDIENTE;

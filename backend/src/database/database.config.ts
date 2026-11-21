@@ -12,17 +12,26 @@ export function databaseConfig(config: ConfigService): TypeOrmModuleOptions {
   const comun = { autoLoadEntities: true };
 
   if (config.get('DB_TYPE') === 'postgres') {
+    // DATABASE_URL: cadena de conexión única (Neon / Vercel Postgres). Si no está, se usan las variables DB_*.
+    const url = config.get<string>('DATABASE_URL');
     return {
       ...comun,
       type: 'postgres',
-      host: config.get('DB_HOST'),
-      port: Number(config.get('DB_PORT') ?? 5432),
-      username: config.get('DB_USER'),
-      password: config.get('DB_PASSWORD'),
-      database: config.get('DB_NAME'),
-      // En producción el esquema se gestiona con el script docs/db/schema.sql o migraciones.
-      synchronize: config.get('NODE_ENV') !== 'production',
+      ...(url
+        ? { url }
+        : {
+            host: config.get('DB_HOST'),
+            port: Number(config.get('DB_PORT') ?? 5432),
+            username: config.get('DB_USER'),
+            password: config.get('DB_PASSWORD'),
+            database: config.get('DB_NAME'),
+          }),
+      // En producción el esquema se gestiona con el script docs/db/schema.sql o migraciones;
+      // DB_SYNCHRONIZE=true lo fuerza (solo para crear las tablas la primera vez).
+      synchronize: config.get('DB_SYNCHRONIZE') === 'true' || config.get('NODE_ENV') !== 'production',
       ssl: config.get('DB_SSL') === 'true' ? { rejectUnauthorized: false } : undefined,
+      // En serverless cada instancia abre su propio pool: pocas conexiones por instancia.
+      extra: { max: Number(config.get('DB_POOL_MAX') ?? 10) },
     };
   }
 

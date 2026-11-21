@@ -588,7 +588,7 @@ add(
   B('Schwaber, K. y Sutherland, J. La Guía de Scrum, 2020.'),
   B('Google. Documentación de la API de Gemini y de Google Cloud.'),
   H1('Anexos'),
-  P('**Anexo A. Repositorio Git:** [[PENDIENTE: URL]]. Ramas main, develop y feature/*.'),
+  P('**Anexo A. Repositorio Git:** https://github.com/Esteban1532/ica-bienestar-conejos (privado; acceso para la docente). Flujo de ramas: `main` para versiones entregadas, `develop` para integración y `feature/*` para cada funcionalidad; las versiones se marcan con etiquetas (`v0.1.0`).'),
   P('**Anexo B. Análisis de la norma:** `docs/entrega-momento-2/Analisis de la norma con IA - Conejos.xlsx`.'),
   P('**Anexo C. Documentación técnica:** carpeta `docs/` (arquitectura, UML, base de datos, interfaz, trazabilidad, checklist v2, estadísticas y pruebas).'),
   P('**Anexo D. Exposición:** [[PENDIENTE: enlace a las diapositivas]].'),

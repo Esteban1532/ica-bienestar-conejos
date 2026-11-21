@@ -41,6 +41,24 @@ export class ReportesController {
     res.send(csv);
   }
 
+  /** Exportable de las recomendaciones (IA y reglas) con su revisión. */
+  @Get('recomendaciones.csv')
+  async recomendacionesCsv(@Query() q: Record<string, string>, @CurrentUser() user: UsuarioActual, @Res() res: Response) {
+    const csv = await this.service.exportarRecomendacionesCsv(filtroDesdeQuery(q), user);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="recomendaciones.csv"');
+    res.send(csv);
+  }
+
+  /** Informe PDF del tablero (indicadores agregados y uso de la IA). */
+  @Get('tablero.pdf')
+  async tableroPdf(@Query() q: Record<string, string>, @CurrentUser() user: UsuarioActual, @Res() res: Response) {
+    const pdf = await this.service.informeTableroPdf(filtroDesdeQuery(q), user);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="informe-tablero.pdf"');
+    res.send(pdf);
+  }
+
   @Get('evaluaciones/:id/pdf')
   async pdf(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: UsuarioActual, @Res() res: Response) {
     const pdf = await this.service.reportePdf(id, user);

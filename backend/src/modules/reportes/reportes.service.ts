@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { In, Repository } from 'typeorm';
 import { UsuarioActual } from '../../common/decorators';
 import { EstadoEvaluacion } from '../../common/enums';
+import { escaparHtml } from '../../common/html';
 import { MailService } from '../../common/mail/mail.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Certificado } from '../evaluaciones/certificado.entity';
@@ -15,6 +16,7 @@ import { Respuesta } from '../evaluaciones/respuesta.entity';
 import { Recomendacion } from '../recomendaciones/recomendacion.entity';
 import { Finca } from '../fincas/finca.entity';
 import { RecomendacionesService } from '../recomendaciones/recomendaciones.service';
+import { aCsv } from './csv';
 import { fuerzaCorrelacion, histograma, metricasFotos, metricasIa, pearson, porcentaje, redondear, resumen } from './estadistica';
 import { PdfService } from './pdf.service';
 
@@ -241,6 +243,20 @@ export class ReportesService {
         .map(([codigo, h]) => ({ codigo, ...h }))
         .sort((a, b) => b.veces - a.veces)
         .slice(0, 10),
+      // Uso de la IA (Gemini) en las evaluaciones filtradas: recomendaciones y fotos, con la decisión del evaluador.
+      ia: await this.usoIa(conResultado.map((e) => e.id)),
+    };
+  }
+
+  /** Resumen del uso de la IA en un conjunto de evaluaciones (tablero y estadísticas). */
+  private async usoIa(ids: number[]) {
+    const recs = ids.length ? await this.recsRepo.find({ where: { evaluacion: { id: In(ids) } } }) : [];
+    const fotos = ids.length
+      ? (await this.evidenciasRepo.find({ where: { evaluacion: { id: In(ids) } } })).filter((x) => x.analisisIa)
+      : [];
+    return {
+      recomendaciones: metricasIa(recs.map((x) => ({ origen: x.origen, estado: x.estadoRevision, numeral: x.numeral, modelo: x.modelo }))),
+      fotos: metricasFotos(fotos.map((x) => ({ estado: x.analisisEstado, conSugerencia: !!x.analisisIa?.sugerencia, modelo: x.analisisModelo }))),
     };
   }
 
@@ -258,19 +274,52 @@ export class ReportesService {
       e.puntajeTotal, e.nivel, e.diagnostico?.alertasCriticas.length, e.diagnostico?.incumplimientos.length,
       ...dimensiones.map((d) => e.diagnostico?.dimensiones.find((x) => x.nombre === d)?.puntaje),
     ]);
-    const celda = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    return '﻿' + [encabezado, ...filas].map((f) => f.map(celda).join(';')).join('\r\n');
+    return aCsv(encabezado, filas);
+  }
+
+  /** Exporta todas las recomendaciones de las evaluaciones filtradas, con su origen (IA o reglas) y su revisión. */
+  async exportarRecomendacionesCsv(filtro: FiltroEvaluaciones, user: UsuarioActual) {
+    const lista = await this.evaluaciones.listar(filtro, user);
+    const porId = new Map<number, Evaluacion>(lista.map((e) => [e.id, e]));
+    const recs = lista.length
+      ? await this.recsRepo.find({ where: { evaluacion: { id: In([...porId.keys()]) } }, relations: { evaluacion: true }, order: { id: 'ASC' } })
+      : [];
+    const encabezado = [
+      'Evaluación', 'Finca', 'Fecha visita', 'Origen', 'Modelo de IA', 'Numeral de la norma', 'Prioridad', 'Dimensión',
+      'Título', 'Recomendación', 'Revisión del evaluador', 'Texto original (si se editó)',
+    ];
+    const filas = recs.map((r) => {
+      const e = porId.get(r.evaluacion.id)!;
+      return [
+        e.id, e.finca.nombre, new Date(e.fechaVisita).toISOString().slice(0, 10), r.origen, r.modelo, r.numeral, r.prioridad,
+        r.dimension, r.titulo, r.texto, r.estadoRevision, r.textoOriginal,
+      ];
+    });
+    return aCsv(encabezado, filas);
+  }
+
+  /** RF30 / RF31 - Informe PDF del tablero con los mismos filtros. */
+  async informeTableroPdf(filtro: FiltroEvaluaciones, user: UsuarioActual) {
+    const t = await this.tablero(filtro, user);
+    const filtros = [
+      filtro.desde && `desde ${filtro.desde}`,
+      filtro.hasta && `hasta ${filtro.hasta}`,
+      filtro.especieId && `especie #${filtro.especieId}`,
+      filtro.municipioId && `municipio #${filtro.municipioId}`,
+    ].filter(Boolean).join(', ');
+    return this.pdf.informeTablero(t, filtros);
   }
 
   /** RF31 - Reporte PDF con resumen, diagnóstico, recomendaciones y plan de mejora. */
   async reportePdf(id: number, user: UsuarioActual) {
     const ev = await this.evaluaciones.obtener(id, user);
     if (!ev.diagnostico) throw new BadRequestException('La evaluación aún no tiene resultados');
-    const [recs, acciones] = await Promise.all([
-      this.recomendaciones.listar(id),
-      this.recomendaciones.listarAcciones(id),
+    const [recs, acciones, fotos] = await Promise.all([
+      this.recomendaciones.listar(id, user),
+      this.recomendaciones.listarAcciones(id, user),
+      this.evidenciasRepo.find({ where: { evaluacion: { id } } }),
     ]);
-    return this.pdf.reporteEvaluacion(ev, recs, acciones);
+    return this.pdf.reporteEvaluacion(ev, recs, acciones, fotos);
   }
 
   /** RF38 - Certificación cuando la finca cumple a satisfacción; se envía por correo. */
@@ -311,7 +360,7 @@ export class ReportesService {
       await this.mail.enviar(
         ev.finca.email,
         `Certificado de bienestar animal - ${ev.finca.nombre}`,
-        `<p>Cordial saludo, ${ev.finca.propietario}.</p><p>Adjuntamos el certificado de bienestar animal de la finca <b>${ev.finca.nombre}</b> (código ${certificado.codigo}).</p>`,
+        `<p>Cordial saludo, ${escaparHtml(ev.finca.propietario)}.</p><p>Adjuntamos el certificado de bienestar animal de la finca <b>${escaparHtml(ev.finca.nombre)}</b> (código ${escaparHtml(certificado.codigo)}).</p>`,
         [{ filename: `certificado-${certificado.codigo}.pdf`, content: pdf }],
       );
     }

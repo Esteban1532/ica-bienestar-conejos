@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { UsuarioActual } from '../../common/decorators';
+import { escaparHtml } from '../../common/html';
 import { MailService } from '../../common/mail/mail.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { UsuariosService } from '../usuarios/usuarios.service';
@@ -40,11 +41,13 @@ export class AuthService {
     if (usuario?.activo) {
       const token = randomBytes(32).toString('hex');
       await this.usuarios.guardarTokenRecuperacion(usuario.id, token, new Date(Date.now() + 60 * 60 * 1000));
-      const enlace = `${this.config.get('FRONTEND_URL')}/restablecer?token=${token}`;
+      const base = (this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:4200').replace(/\/$/, '');
+      const enlace = `${base}/restablecer?token=${token}`;
+      const enlaceHtml = escaparHtml(enlace);
       await this.mail.enviar(
         usuario.email,
         'Recuperación de contraseña - ICA Bienestar Animal',
-        `<p>Hola ${usuario.nombre},</p><p>Para restablecer tu contraseña ingresa a: <a href="${enlace}">${enlace}</a></p><p>El enlace vence en 1 hora.</p>`,
+        `<p>Hola ${escaparHtml(usuario.nombre)},</p><p>Para restablecer tu contraseña ingresa a: <a href="${enlaceHtml}">${enlaceHtml}</a></p><p>El enlace vence en 1 hora.</p>`,
       );
     }
     return { mensaje: 'Si el correo está registrado, recibirá instrucciones para restablecer la contraseña.' };

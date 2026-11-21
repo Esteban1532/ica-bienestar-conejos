@@ -10,3 +10,6 @@ Thumbs.db
 
 # Archivos temporales de Office (documento abierto en Word)
 ~$*
+
+# Vercel
+.vercel/

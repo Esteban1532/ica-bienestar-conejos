@@ -266,6 +266,8 @@ export interface Tablero {
   porPeriodo: Agrupado[];
   porDimension: { nombre: string; promedio: number }[];
   hallazgosFrecuentes: { codigo: string; enunciado: string; veces: number; critica: boolean }[];
+  /** Uso de la IA (Gemini) en las evaluaciones filtradas. */
+  ia?: { recomendaciones: MetricasIa; fotos: MetricasFotos };
 }
 
 export interface Auditoria {

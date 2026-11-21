@@ -15,7 +15,6 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
-import { resolve } from 'path';
 import { CurrentUser, Roles, UsuarioActual } from '../../common/decorators';
 import { RolCodigo } from '../../common/enums';
 import { CambioEstadoDto, CrearEvaluacionDto, GuardarRespuestasDto } from './evaluacion.dto';
@@ -112,9 +111,15 @@ export class EvaluacionesController {
     @Res() res: Response,
   ) {
     const evidencia = await this.service.obtenerEvidencia(evidenciaId, user);
+    const enLinea = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(evidencia.mimeType);
     res.setHeader('Content-Type', evidencia.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(evidencia.nombreOriginal)}"`);
-    res.sendFile(resolve(evidencia.ruta));
+    res.setHeader('Content-Disposition', `${enLinea ? 'inline' : 'attachment'}; filename="${encodeURIComponent(evidencia.nombreOriginal)}"`);
+    // Evita que el navegador interprete el archivo como HTML/script (XSS almacenado).
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'private, no-store');
+    // El archivo puede estar en disco o en la base de datos (EVIDENCIAS_EN_BD).
+    res.send(await this.service.leerArchivo(evidencia));
   }
 
   /** Paso 4 - Análisis de una foto de evidencia con IA (sugerencia que el evaluador confirma). */

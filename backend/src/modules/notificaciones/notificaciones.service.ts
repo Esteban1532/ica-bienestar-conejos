@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { RolCodigo } from '../../common/enums';
+import { escaparHtml } from '../../common/html';
 import { MailService } from '../../common/mail/mail.service';
 import { Usuario } from '../usuarios/usuario.entity';
 import { Notificacion } from './notificacion.entity';
@@ -19,7 +20,7 @@ export class NotificacionesService {
     await this.repo.save(this.repo.create({ usuario: { id: usuarioId }, titulo, mensaje, enlace: enlace ?? null }));
     if (porCorreo) {
       const u = await this.usuarios.findOneBy({ id: usuarioId });
-      if (u) await this.mail.enviar(u.email, titulo, `<p>${mensaje}</p>`);
+      if (u) await this.mail.enviar(u.email, titulo, `<p>${escaparHtml(mensaje)}</p>`);
     }
   }
 

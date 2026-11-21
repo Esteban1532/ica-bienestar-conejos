@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,7 +11,7 @@ import { BarrasComponent } from '../../shared/barras.component';
 /** RF30 - Tablero de indicadores agregados por finca, especie, zona y periodo. */
 @Component({
   selector: 'app-dashboard',
-  imports: [FormsModule, RouterLink, BarrasComponent],
+  imports: [FormsModule, RouterLink, BarrasComponent, DecimalPipe],
   template: `
     <div class="page-header">
       <div>
@@ -21,7 +22,9 @@ import { BarrasComponent } from '../../shared/barras.component';
         @if (auth.puedeEditar()) {
           <a class="btn btn-primary" routerLink="/evaluaciones/nueva">+ Nueva evaluación</a>
         }
-        <button class="btn" type="button" (click)="exportar()">⬇ Exportar CSV</button>
+        <button class="btn" type="button" (click)="exportar()">⬇ Evaluaciones (CSV)</button>
+        <button class="btn" type="button" (click)="exportarRecomendaciones()">⬇ Recomendaciones IA (CSV)</button>
+        <button class="btn" type="button" (click)="informePdf()">⬇ Informe PDF</button>
       </div>
     </div>
 
@@ -72,6 +75,38 @@ import { BarrasComponent } from '../../shared/barras.component';
         </div>
       }
 
+      @if (d.ia; as ia) {
+        <section class="card ia" style="margin-top:1rem">
+          <div class="ia-cab">
+            <h2>Uso de la inteligencia artificial (Gemini)</h2>
+            <a routerLink="/estadisticas">Ver detalle en Estadísticas</a>
+          </div>
+          <div class="grid grid-4">
+            <div class="stat">
+              <div class="valor">{{ ia.recomendaciones.ia.generadas }}</div>
+              <div class="etiqueta">Recomendaciones generadas con IA</div>
+            </div>
+            <div class="stat">
+              <div class="valor">{{ ia.recomendaciones.ia.revisadas ? (ia.recomendaciones.ia.tasaUtilidad | number: '1.0-1') + ' %' : '—' }}</div>
+              <div class="etiqueta">Útiles para el evaluador ({{ ia.recomendaciones.ia.revisadas }} revisadas)</div>
+            </div>
+            <div class="stat">
+              <div class="valor">{{ ia.recomendaciones.ia.conNumeral | number: '1.0-1' }} %</div>
+              <div class="etiqueta">Citan un numeral de la Res. 205 de 2022</div>
+            </div>
+            <div class="stat">
+              <div class="valor">{{ ia.fotos.analizadas }}</div>
+              <div class="etiqueta">Fotos de evidencia analizadas ({{ ia.fotos.aplicadas }} aplicadas)</div>
+            </div>
+          </div>
+          <p class="small muted ia-nota">
+            Control de anclaje: de {{ ia.recomendaciones.control.propuestasIa }} propuestas de la IA,
+            {{ ia.recomendaciones.control.noRespaldadas }} se descartaron por citar un numeral que no corresponde a los hallazgos.
+            Cada recomendación y cada sugerencia sobre una foto la decide el evaluador.
+          </p>
+        </section>
+      }
+
       <div class="grid grid-2" style="margin-top:1rem">
         <section class="card">
           <h2>Puntaje promedio por dimensión</h2>
@@ -120,6 +155,11 @@ import { BarrasComponent } from '../../shared/barras.component';
     .hallazgos { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .45rem; font-size: .9rem; }
     .hallazgos li span:nth-of-type(1) { margin-right: .3rem; }
     .hallazgos strong { float: right; }
+    .ia { border-left: 4px solid var(--primary); }
+    .ia-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+    .ia .stat .valor { font-size: 1.6rem; font-weight: 700; color: var(--primary); }
+    .ia .stat .etiqueta { font-size: .85rem; color: var(--muted); }
+    .ia-nota { margin: .75rem 0 0; }
   `,
 })
 export class DashboardComponent implements OnInit {
@@ -164,8 +204,22 @@ export class DashboardComponent implements OnInit {
 
   /** RF32 - Exportación de datos para análisis en Excel. */
   async exportar() {
+    await this.descargar('/reportes/evaluaciones.csv', 'evaluaciones.csv');
+  }
+
+  /** Exportable de las recomendaciones con su origen (IA o reglas), el numeral de la norma y la revisión. */
+  async exportarRecomendaciones() {
+    await this.descargar('/reportes/recomendaciones.csv', 'recomendaciones.csv');
+  }
+
+  /** RF31 - Informe PDF del tablero con los mismos filtros, incluido el uso de la IA. */
+  async informePdf() {
+    await this.descargar('/reportes/tablero.pdf', 'informe-tablero.pdf');
+  }
+
+  private async descargar(url: string, nombre: string) {
     try {
-      await this.api.descargar('/reportes/evaluaciones.csv', 'evaluaciones.csv', 'GET', this.filtro);
+      await this.api.descargar(url, nombre, 'GET', this.filtro);
     } catch (e) {
       this.toast.error(ApiService.mensaje(e));
     }

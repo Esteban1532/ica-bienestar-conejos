@@ -26,6 +26,9 @@ steps:
       - ica-api-${_ENV}
       - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:$SHORT_SHA
       - --region=${_REGION}
+      # El contenedor web (nginx) no tiene identidad de Cloud Run para llamar a la API;
+      # la API se publica y protege sus endpoints con JWT (RNF05).
+      - --allow-unauthenticated
       - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:ica-${_ENV}
       - --set-env-vars=NODE_ENV=production,DB_TYPE=postgres,DB_HOST=/cloudsql/$PROJECT_ID:${_REGION}:ica-${_ENV},DB_NAME=ica_bienestar,DB_USER=ica,UPLOAD_DIR=/mnt/evidencias
       - --set-secrets=DB_PASSWORD=ica-db-password:latest,JWT_SECRET=ica-jwt-secret:latest,GEMINI_API_KEY=ica-gemini-key:latest

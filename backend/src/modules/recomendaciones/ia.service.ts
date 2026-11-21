@@ -19,6 +19,19 @@ export interface ResultadoIa {
   noRespaldadas: RecomendacionIa[];
 }
 
+/**
+ * Resultado completo de una generación. Se devuelve por llamada (sin estado compartido)
+ * para que dos evaluaciones concurrentes no mezclen sus recomendaciones ni sus errores.
+ */
+export interface ResultadoRecomendacion {
+  recomendaciones: RecomendacionIa[] | null;
+  noRespaldadas: RecomendacionIa[];
+  modelo: string | null;
+  error: string | null;
+}
+
+export type ResultadoImagen = { datos: unknown; modelo: string } | { error: string };
+
 const MODELO_POR_DEFECTO = 'gemini-3.5-flash';
 /** Respaldo si el principal está saturado; se reemplaza con GEMINI_MODELOS_RESPALDO. */
 const RESPALDO_POR_DEFECTO = 'gemini-3.8-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest';
@@ -36,12 +49,6 @@ type ParteContenido = { text: string } | { inlineData: { mimeType: string; data:
 @Injectable()
 export class IaService {
   private readonly logger = new Logger(IaService.name);
-  /** Motivo del último fallo (sin la clave), para mostrar por qué se usaron reglas. */
-  ultimoError: string | null = null;
-  /** Modelo que respondió en la última llamada exitosa. */
-  ultimoModelo: string | null = null;
-  /** Recomendaciones descartadas en la última llamada por no citar un numeral válido de los hallazgos. */
-  ultimasNoRespaldadas: RecomendacionIa[] = [];
 
   constructor(private readonly config: ConfigService) {}
 
@@ -61,67 +68,65 @@ export class IaService {
 
   /**
    * Pide las recomendaciones a Gemini. Si el modelo está saturado (HTTP 503) o se superó la cuota por minuto (429),
-   * reintenta con espera creciente y luego prueba los modelos de respaldo. Si todo falla devuelve null y el
-   * sistema usa las recomendaciones por reglas (RNF26).
+   * reintenta con espera creciente y luego prueba los modelos de respaldo. Si todo falla devuelve un resultado
+   * con `recomendaciones: null` y el motivo, y el sistema usa las recomendaciones por reglas (RNF26).
    */
-  async recomendar(ev: Evaluacion): Promise<RecomendacionIa[] | null> {
-    this.ultimoModelo = null;
-    this.ultimasNoRespaldadas = [];
-    if (!this.disponible) {
-      this.ultimoError = 'No hay GEMINI_API_KEY configurada';
-      return null;
-    }
-    if (!ev.diagnostico) return null;
+  async recomendar(ev: Evaluacion): Promise<ResultadoRecomendacion> {
+    const sinIa = (error: string, modelo: string | null = null): ResultadoRecomendacion => ({
+      recomendaciones: null,
+      noRespaldadas: [],
+      modelo,
+      error,
+    });
+    if (!this.disponible) return sinIa('No hay GEMINI_API_KEY configurada');
+    if (!ev.diagnostico) return sinIa('La evaluación aún no tiene diagnóstico');
     // Paso 2 - Solo se aceptan numerales que correspondan a los hallazgos enviados.
     const permitidos = clavesNorma(ev.diagnostico.incumplimientos.map((h) => h.numeral));
     const r = await this.conModelos([{ text: this.construirPrompt(ev) }], 0.3, (texto) =>
       filtrarRespaldadas(leerRecomendaciones(texto), permitidos),
     );
-    if (!r) return null;
-    this.ultimasNoRespaldadas = r.resultado.noRespaldadas;
+    if ('error' in r) return sinIa(r.error);
     if (!r.resultado.respaldadas.length) {
-      this.ultimoError = 'La IA no citó ningún numeral válido de la norma; se usan recomendaciones por reglas';
-      return null;
+      return {
+        recomendaciones: null,
+        noRespaldadas: r.resultado.noRespaldadas,
+        modelo: r.modelo,
+        error: 'La IA no citó ningún numeral válido de la norma; se usan recomendaciones por reglas',
+      };
     }
-    return r.resultado.respaldadas;
+    return { recomendaciones: r.resultado.respaldadas, noRespaldadas: r.resultado.noRespaldadas, modelo: r.modelo, error: null };
   }
 
   /**
    * Paso 4 - Envía una foto de evidencia con su prompt y devuelve el JSON que responde Gemini (sin validar;
    * la validación contra la pregunta la hace quien llama). Usa la misma cadena de modelos y reintentos.
    */
-  async analizarImagen(prompt: string, imagen: Buffer, mimeType: string): Promise<{ datos: unknown; modelo: string } | null> {
-    this.ultimoModelo = null;
-    if (!this.disponible) {
-      this.ultimoError = 'No hay GEMINI_API_KEY configurada';
-      return null;
-    }
+  async analizarImagen(prompt: string, imagen: Buffer, mimeType: string): Promise<ResultadoImagen> {
+    if (!this.disponible) return { error: 'No hay GEMINI_API_KEY configurada' };
     const partes: ParteContenido[] = [{ inlineData: { mimeType, data: imagen.toString('base64') } }, { text: prompt }];
     const r = await this.conModelos(partes, 0.2, (texto) => {
       const datos = JSON.parse(texto) as unknown;
       if (!datos || typeof datos !== 'object' || Array.isArray(datos)) throw new Error('La respuesta de la IA no es un objeto JSON');
       return datos;
     });
-    return r ? { datos: r.resultado, modelo: r.modelo } : null;
+    return 'error' in r ? { error: r.error } : { datos: r.resultado, modelo: r.modelo };
   }
 
   /**
    * Recorre el modelo principal y los de respaldo. Si un modelo está saturado (HTTP 503) o se superó la cuota por
    * minuto (429), reintenta con espera creciente; si la cuota está agotada o la respuesta no se puede leer, pasa al
-   * siguiente. Si ninguno responde devuelve null y deja el motivo en ultimoError (RNF26).
+   * siguiente. Si ninguno responde devuelve el motivo del fallo (RNF26).
    */
   private async conModelos<T>(
     partes: ParteContenido[],
     temperatura: number,
     procesar: (texto: string) => T,
-  ): Promise<{ resultado: T; modelo: string } | null> {
-    this.ultimoError = null;
+  ): Promise<{ resultado: T; modelo: string } | { error: string }> {
     const errores: string[] = [];
     for (const modelo of this.modelos) {
       for (let intento = 1; intento <= INTENTOS_POR_MODELO; intento++) {
         try {
           const resultado = procesar(await this.generar(modelo, partes, temperatura));
-          this.ultimoModelo = modelo;
           return { resultado, modelo };
         } catch (err) {
           const e = err as ErrorIa;
@@ -132,8 +137,7 @@ export class IaService {
         }
       }
     }
-    this.ultimoError = errores.join(' | ').slice(0, 600);
-    return null;
+    return { error: errores.join(' | ').slice(0, 600) };
   }
 
   /** Diagnóstico: modelos de Gemini que la clave puede usar para generar contenido. */

@@ -4,7 +4,8 @@ import { MulterModule } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { mkdirSync } from 'fs';
-import { diskStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
+import { evidenciasEnBd, LIMITE_BD, LIMITE_DISCO } from './almacen-evidencias';
 import { extname } from 'path';
 import { Especie } from '../catalogos/especie.entity';
 import { ChecklistsModule } from '../checklists/checklists.module';
@@ -27,14 +28,18 @@ const MIME_PERMITIDOS = /^(image\/(jpeg|png|webp)|application\/pdf|video\/(mp4|w
     MulterModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
+        const enBd = evidenciasEnBd();
         const destino = config.get<string>('UPLOAD_DIR') ?? 'uploads';
-        mkdirSync(destino, { recursive: true });
+        // En serverless el disco es de solo lectura: el archivo queda en memoria y se guarda en la base de datos.
+        if (!enBd) mkdirSync(destino, { recursive: true });
         return {
-          storage: diskStorage({
-            destination: destino,
-            filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname).toLowerCase()}`),
-          }),
-          limits: { fileSize: 25 * 1024 * 1024 },
+          storage: enBd
+            ? memoryStorage()
+            : diskStorage({
+                destination: destino,
+                filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname).toLowerCase()}`),
+              }),
+          limits: { fileSize: enBd ? LIMITE_BD : LIMITE_DISCO },
           fileFilter: (_req, file, cb) =>
             MIME_PERMITIDOS.test(file.mimetype)
               ? cb(null, true)
