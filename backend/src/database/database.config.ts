@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { mkdirSync } from 'fs';
@@ -8,12 +9,37 @@ import { dirname } from 'path';
  *  - development: SQLite embebido (sql.js), sin instalación adicional.
  *  - test / production: PostgreSQL administrado (Cloud SQL).
  */
+/**
+ * PostgreSQL guarda las fechas en columnas "timestamp" sin zona horaria. Para que la hora no se corra
+ * (el servidor de la base está en UTC y el de la aplicación puede estar en Bogotá), se escriben y se leen
+ * siempre en UTC; el navegador las muestra luego en la hora local del usuario.
+ */
+function fechasEnUtc() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const pg = require('pg') as {
+    types: { setTypeParser(oid: number, parser: (valor: string) => unknown): void };
+    defaults: Record<string, unknown>;
+  };
+  const TIMESTAMP_SIN_ZONA = 1114;
+  pg.types.setTypeParser(TIMESTAMP_SIN_ZONA, (valor) => new Date(`${valor.replace(' ', 'T')}Z`));
+  pg.defaults.parseInputDatesAsUTC = true;
+}
+
 export function databaseConfig(config: ConfigService): TypeOrmModuleOptions {
   const comun = { autoLoadEntities: true };
 
   if (config.get('DB_TYPE') === 'postgres') {
     // DATABASE_URL: cadena de conexión única (Neon / Vercel Postgres). Si no está, se usan las variables DB_*.
+    fechasEnUtc();
     const url = config.get<string>('DATABASE_URL');
+    // Indica a qué servidor se conecta (sin usuario ni contraseña) para diagnosticar la configuración.
+    let servidor = config.get<string>('DB_HOST') ?? 'sin DB_HOST';
+    try {
+      if (url) servidor = new URL(url).hostname;
+    } catch {
+      servidor = 'DATABASE_URL con formato inválido';
+    }
+    Logger.log(`PostgreSQL: ${url ? 'DATABASE_URL' : 'variables DB_*'} → ${servidor}`, 'BaseDeDatos');
     return {
       ...comun,
       type: 'postgres',
