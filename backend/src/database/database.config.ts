@@ -20,11 +20,11 @@ export function databaseConfig(config: ConfigService): TypeOrmModuleOptions {
       ...(url
         ? { url }
         : {
-            host: config.get('DB_HOST'),
-            port: Number(config.get('DB_PORT') ?? 5432),
-            username: config.get('DB_USER'),
-            password: config.get('DB_PASSWORD'),
-            database: config.get('DB_NAME'),
+            host: config.get<string>('DB_HOST'),
+            port: Number(config.get<string>('DB_PORT') ?? 5432),
+            username: config.get<string>('DB_USER'),
+            password: config.get<string>('DB_PASSWORD'),
+            database: config.get<string>('DB_NAME'),
           }),
       // En producción el esquema se gestiona con el script docs/db/schema.sql o migraciones;
       // DB_SYNCHRONIZE=true lo fuerza (solo para crear las tablas la primera vez).
